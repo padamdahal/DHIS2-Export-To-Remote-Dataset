@@ -1,0 +1,166 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Public Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-dhis-header: #2c6693;
+  --color-dhis-blue: #147cd7;
+  --color-dhis-blue-dark: #0d5fa8;
+  --color-canvas: #f8fafc;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f1f5f9;
+  --color-border-subtle: #e2e8f0;
+  --color-ink-primary: #0f172a;
+  --color-ink-secondary: #475569;
+  --color-ink-muted: #64748b;
+}
+
+@layer base {
+  body {
+    font-family: var(--font-sans);
+    color: var(--color-ink-primary);
+    background-color: var(--color-canvas);
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sanitized Plain-HTML DHIS2 Dataset Template Styling */
+.hmis-template-viewport {
+  font-family: var(--font-sans);
+  color: #0f172a;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.hmis-template-viewport h3,
+.hmis-template-viewport h4 {
+  font-family: var(--font-display);
+  color: #0f172a;
+  font-weight: 600;
+  margin-top: 1.5rem;
+  margin-bottom: 0.625rem;
+}
+
+.hmis-template-viewport h3:first-child {
+  margin-top: 0;
+}
+
+.hmis-template-viewport table {
+  width: auto;
+  min-width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 1rem;
+  background-color: #ffffff;
+  border: 1px solid #cbd5e1;
+}
+
+.hmis-template-viewport table table {
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.hmis-template-viewport th {
+  background-color: #f1f5f9;
+  color: #1e293b;
+  font-weight: 600;
+  text-align: left;
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  font-size: 12px;
+}
+
+.hmis-template-viewport td {
+  padding: 5px 6px;
+  border: 1px solid #cbd5e1;
+  vertical-align: middle;
+}
+
+.hmis-template-viewport tr:hover > td {
+  background-color: #f8fafc;
+}
+
+.hmis-template-viewport td.hmis-num-cell {
+  text-align: center;
+  width: 96px;
+}
+
+.hmis-template-viewport input[id],
+.hmis-template-viewport select[id],
+.hmis-template-viewport textarea[id] {
+  width: 64px;
+  min-width: 56px;
+  min-height: 28px;
+  padding: 3px 6px;
+  border-radius: 4px;
+  border: 1px solid #cbd5e1;
+  background-color: #f8fafc;
+  color: #0f172a;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: right;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+  cursor: pointer;
+}
+
+/* Per-field live visual states inside plain-HTML forms */
+.hmis-template-viewport [data-fetch-state="queued"] {
+  border-color: #cbd5e1;
+  background-color: #f8fafc;
+  color: #64748b;
+}
+
+.hmis-template-viewport [data-fetch-state="fetching"] {
+  border-color: #147cd7;
+  background-color: #eff6ff;
+  color: #0d5fa8;
+  box-shadow: 0 0 0 2px rgba(20, 124, 215, 0.22);
+}
+
+.hmis-template-viewport [data-fetch-state="success"] {
+  border-color: #86efac;
+  background-color: #f0fdf4;
+  color: #14532d;
+}
+
+.hmis-template-viewport [data-fetch-state="success"][data-is-zero="true"] {
+  border-color: #cbd5e1;
+  background-color: #ffffff;
+  color: #64748b;
+}
+
+.hmis-template-viewport [data-fetch-state="error"] {
+  border-color: #dc2626;
+  background-color: #fef2f2;
+  color: #b91c1c;
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.18);
+}
+
+.hmis-template-viewport [data-fetch-state="unmapped"] {
+  border-style: dashed;
+  border-color: #cbd5e1;
+  background-color: #f8fafc;
+  color: #94a3b8;
+}
+
+.hmis-template-viewport [data-field-selected="true"] {
+  outline: 2px solid #147cd7;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hmis-template-viewport input[id] {
+    transition: none;
+  }
+}

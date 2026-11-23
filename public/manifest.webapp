@@ -1,0 +1,21 @@
+{
+  "appType": "APP",
+  "short_name": "HMIS Reporting",
+  "name": "HMIS Reporting — Capture to Aggregate",
+  "description": "Local HTML template HMIS reporting and aggregate submission app for DHIS2",
+  "version": "2.0.0",
+  "launch_path": "index.html",
+  "default_locale": "en",
+  "icons": {
+    "48": "dhis2-app-icon.png",
+    "128": "dhis2-app-icon.png"
+  },
+  "activities": {
+    "dhis": {
+      "href": "*"
+    }
+  },
+  "authorities": [],
+  "core_app": false,
+  "manifest_generated_at": ""
+}

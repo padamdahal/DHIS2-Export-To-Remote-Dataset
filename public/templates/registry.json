@@ -1,0 +1,13 @@
+{
+  "version": "1.0",
+  "description": "Local plain-HTML HMIS dataset templates registry. Drop any DHIS2 custom form .html file into /public/templates/ and register its dataset UID here.",
+  "templates": [
+    {
+      "id": "hmisRepStat",
+      "code": "HMIS-RS",
+      "name": "01. Reporting Status Dataset (मासिक प्रगती प्रतिवेदन)",
+      "file": "Reporting Status Dataset.html",
+      "description": "Nepal HMIS Monthly Progress & Reporting Status dataset template covering age/sex service recipients, outreach/immunization clinic reporting status, and Minimum Service Standards (MSS)."
+    }
+  ]
+}

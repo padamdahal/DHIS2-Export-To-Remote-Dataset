@@ -1,0 +1,6 @@
+{
+  "name": "HMIS Reporting — Capture to Aggregate",
+  "description": "DHIS2-compatible HMIS monthly reporting app that loads local plain-HTML dataset templates without remote login, fetches Program Indicator values one by one with granular per-field feedback, and submits verified aggregate JSON payloads to target HMIS servers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
