@@ -28,13 +28,18 @@ export function buildDhis2AuthHeader(creds: HmisCredentials): string {
   return `Basic ${btoa(binary)}`;
 }
 
-interface ProxyResponse {
+interface TargetApiResponse {
   ok: boolean;
   status: number;
   statusText: string;
   data: unknown;
 }
 
+/**
+ * Direct HTTP transport to the user-entered target HMIS server URL.
+ * Isolated here so it can later be switched to a DHIS2 Route
+ * (e.g. /api/routes/<code-or-id>/run/...) without changing callers.
+ */
 async function callTargetHmisApi({
   targetBaseUrl,
   endpoint,
@@ -47,39 +52,32 @@ async function callTargetHmisApi({
   method?: 'GET' | 'POST';
   authHeader: string;
   body?: unknown;
-}): Promise<ProxyResponse> {
-  // Prefer local Express server proxy (/api/hmis-proxy) during development to avoid browser CORS blocks
-  try {
-    const proxyRes = await fetch('/api/hmis-proxy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetBaseUrl, endpoint, method, authHeader, body }),
-    });
-
-    if (proxyRes.status !== 404) {
-      const json = await proxyRes.json();
-      if (!proxyRes.ok) {
-        throw new Error(json?.error || `Proxy error (HTTP ${proxyRes.status})`);
-      }
-      return json as ProxyResponse;
-    }
-  } catch (err) {
-    if (err instanceof Error && !err.message.includes('Failed to fetch')) {
-      throw err;
-    }
+}): Promise<TargetApiResponse> {
+  const cleanBase = targetBaseUrl.trim().replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(cleanBase)) {
+    throw new Error('Target HMIS URL must start with http:// or https://.');
   }
 
-  // Direct fetch when hosted statically inside DHIS2 App Management
-  const cleanBase = targetBaseUrl.replace(/\/+$/, '');
-  const res = await fetch(`${cleanBase}${endpoint}`, {
-    method,
-    headers: {
-      Authorization: authHeader,
-      Accept: 'application/json',
-      ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
-  });
+  const targetUrl = `${cleanBase}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
+
+  let res: Response;
+  try {
+    res = await fetch(targetUrl, {
+      method,
+      credentials: 'omit',
+      headers: {
+        Authorization: authHeader,
+        Accept: 'application/json',
+        ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : 'Network error';
+    throw new Error(
+      `Direct request to ${targetUrl} failed (${detail}). Ensure the target HMIS server is reachable and allows CORS requests from this origin.`
+    );
+  }
 
   const text = await res.text();
   let parsed: unknown = text;
@@ -187,7 +185,7 @@ export async function runTargetPreflightCheck(params: {
 }
 
 function parseDhis2SubmissionResponse(
-  res: ProxyResponse,
+  res: TargetApiResponse,
   targetBaseUrl: string
 ): SubmissionResult {
   const submittedAt = new Date().toISOString();

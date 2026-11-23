@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Download,
   FileCode2,
-  FolderOpen,
   Lock,
   Pause,
   Play,
@@ -40,7 +39,7 @@ import type {
   SubmissionResult,
 } from './types/hmis';
 
-type WorkspaceTab = 'form' | 'audit' | 'guide';
+type WorkspaceTab = 'form' | 'guide';
 
 function updateNodeChildren(
   nodes: OrgUnitNode[],
@@ -74,22 +73,21 @@ function yieldToBrowserFrame(): Promise<void> {
 function HmisReportingWorkspace() {
   const engine = useDhis2Engine();
 
-  // Navigation tab
+  // Navigation tab & collapsible audit panel state
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('guide');
+  const [auditExpanded, setAuditExpanded] = useState(false);
+  const auditSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Local plain HTML templates registry
   const [templates, setTemplates] = useState<DatasetTemplateEntry[]>([]);
-  const [customHtmlMap, setCustomHtmlMap] = useState<Record<string, string>>({});
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>('');
   const [templateRegistryError, setTemplateRegistryError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Local OrgUnit tree & Program Indicators
   const [orgUnitRoots, setOrgUnitRoots] = useState<OrgUnitNode[]>([]);
   const [loadingOrgUnits, setLoadingOrgUnits] = useState(true);
   const [orgUnitsError, setOrgUnitsError] = useState<string | null>(null);
   const [selectedOrgUnit, setSelectedOrgUnit] = useState<OrgUnitNode | null>(null);
-  const [localUserDisplayName, setLocalUserDisplayName] = useState<string>('');
   const [programIndicators, setProgramIndicators] = useState<ProgramIndicator[]>([]);
 
   // Bikram Sambat (BS) period state — includes current month!
@@ -164,11 +162,10 @@ function HmisReportingWorkspace() {
     setLoadingOrgUnits(true);
     setOrgUnitsError(null);
     try {
-      const [{ userDisplayName, orgUnits }, indicators] = await Promise.all([
+      const [{ orgUnits }, indicators] = await Promise.all([
         engine.fetchUserOrgUnits(),
         engine.fetchProgramIndicators(),
       ]);
-      setLocalUserDisplayName(userDisplayName);
       setProgramIndicators(indicators);
       setOrgUnitRoots(orgUnits);
       setSelectedOrgUnit(orgUnits.length === 1 && !orgUnits[0].hasChildren ? orgUnits[0] : null);
@@ -219,27 +216,13 @@ function HmisReportingWorkspace() {
     [engine]
   );
 
-  // Handle opening an ad-hoc local plain .html DHIS2 template from the user's computer
-  const handleCustomHtmlUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
-    const text = await file.text();
-    const baseName = file.name.replace(/\.html?$/i, '');
-    const customId = `local_${Date.now().toString(36)}`;
-    const entry: DatasetTemplateEntry = {
-      id: customId,
-      code: 'LOCAL-HTML',
-      name: `${baseName} (Imported Local HTML)`,
-      file: file.name,
-      description: 'Imported local plain-HTML dataset template (sanitized via DOMPurify).',
-    };
-
-    setCustomHtmlMap((prev) => ({ ...prev, [customId]: text }));
-    setTemplates((prev) => [...prev, entry]);
-    setSelectedDatasetId(customId);
-  };
+  const handleInspectAudit = useCallback(() => {
+    setActiveTab('form');
+    setAuditExpanded(true);
+    window.requestAnimationFrame(() => {
+      auditSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }, []);
 
   // Pause / Resume / Cancel helpers for the one-by-one field fetch loop
   const togglePause = () => {
@@ -363,10 +346,10 @@ function HmisReportingWorkspace() {
     setLoadTemplateError(null);
     setLatestSubmission(null);
     setSelectedFieldId(null);
+    setAuditExpanded(false);
 
     try {
-      const rawHtml =
-        customHtmlMap[selectedDataset.id] ?? (await loadLocalTemplateHtml(selectedDataset));
+      const rawHtml = await loadLocalTemplateHtml(selectedDataset);
       const parsed = sanitizeAndParseDatasetHtml(rawHtml, programIndicators);
 
       setSanitizedHtml(parsed.sanitizedHtml);
@@ -392,7 +375,7 @@ function HmisReportingWorkspace() {
         err instanceof Error ? err.message : 'Failed to load local HTML dataset template.'
       );
     }
-  }, [selectedDataset, selectedOrgUnit, selectedPeriod, customHtmlMap, programIndicators, runFieldQueue]);
+  }, [selectedDataset, selectedOrgUnit, selectedPeriod, programIndicators, runFieldQueue]);
 
   // Retry a single field directly without disturbing other loaded values
   const handleRetrySingleField = useCallback(
@@ -553,13 +536,9 @@ function HmisReportingWorkspace() {
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('audit')}
+            onClick={handleInspectAudit}
             disabled={!loadedContext}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 tabular-nums ${
-              activeTab === 'audit'
-                ? 'border-white text-white'
-                : 'border-transparent hover:text-white'
-            }`}
+            className="py-1 border-b-2 border-transparent hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 tabular-nums"
           >
             Field Audit{loadedContext && stats.failed > 0 ? ` (${stats.failed} failed)` : ''}
           </button>
@@ -599,18 +578,15 @@ function HmisReportingWorkspace() {
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
         {/* Left Configuration Sidebar (308px on desktop) */}
         <aside className="w-full lg:w-[308px] lg:shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 p-5 space-y-5 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:overflow-y-auto">
-          {/* 1. Local HTML Dataset Template Selector */}
+          {/* 1. Dataset Selector */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="dataset-template-select"
-                className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
-              >
-                <FileCode2 className="w-3.5 h-3.5 text-slate-400" />
-                Local Dataset Template
-              </label>
-              <span className="text-[11px] text-slate-500">No login needed</span>
-            </div>
+            <label
+              htmlFor="dataset-template-select"
+              className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+            >
+              <FileCode2 className="w-3.5 h-3.5 text-slate-400" />
+              Datasets
+            </label>
 
             {templateRegistryError ? (
               <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md">
@@ -630,27 +606,6 @@ function HmisReportingWorkspace() {
                 ))}
               </select>
             )}
-
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-              <span className="font-mono truncate">
-                {selectedDataset ? `UID: ${selectedDataset.id}` : ''}
-              </span>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 text-[#147CD7] hover:text-[#0D5FA8] font-medium whitespace-nowrap shrink-0"
-              >
-                <FolderOpen className="w-3 h-3" />
-                Open local .html
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".html,.htm"
-                onChange={handleCustomHtmlUpload}
-                className="hidden"
-              />
-            </div>
           </div>
 
           {/* 2. Organisation Unit Tree */}
@@ -732,13 +687,9 @@ function HmisReportingWorkspace() {
                 <div className="text-slate-500 font-mono tabular-nums">
                   AD Range: {selectedPeriod.adStartDate} → {selectedPeriod.adEndDate}
                 </div>
-                {selectedPeriod.isCurrent ? (
+                {selectedPeriod.isCurrent && (
                   <div className="text-amber-700 font-medium">
                     Current month — local verification only (submission disabled)
-                  </div>
-                ) : (
-                  <div className="text-emerald-700 font-medium">
-                    Closed past month — eligible for HMIS submission
                   </div>
                 )}
               </div>
@@ -756,11 +707,6 @@ function HmisReportingWorkspace() {
               <Play className="w-4 h-4" />
               {isFetchingQueue ? 'Restart Field Fetch' : 'Load Data'}
             </button>
-
-            <div className="text-[11px] text-slate-500 text-center tabular-nums">
-              {localUserDisplayName ? `${localUserDisplayName} · ` : ''}
-              {programIndicators.length} local Program Indicators loaded
-            </div>
 
             {!engine.isNativeHost && (
               <div className="pt-3 border-t border-slate-100">
@@ -814,10 +760,6 @@ function HmisReportingWorkspace() {
                       <span aria-hidden="true" className="text-slate-300">·</span>
                       <span className="font-medium text-slate-900">
                         {loadedContext.period?.label}
-                      </span>
-                      <span aria-hidden="true" className="text-slate-300">·</span>
-                      <span className="font-mono text-slate-500">
-                        {loadedContext.period?.adStartDate} to {loadedContext.period?.adEndDate}
                       </span>
                     </div>
                   </div>
@@ -963,7 +905,7 @@ function HmisReportingWorkspace() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('audit')}
+                      onClick={handleInspectAudit}
                       className="font-semibold text-red-700 hover:underline whitespace-nowrap shrink-0"
                     >
                       Inspect failed fields
@@ -1030,70 +972,27 @@ function HmisReportingWorkspace() {
                 </div>
               )}
 
-              {/* View Switcher on Mobile / Tablet & Quick Switch */}
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-md">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('form')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                      activeTab === 'form'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    HTML Form + Audit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('audit')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap tabular-nums ${
-                      activeTab === 'audit'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    Full Field Audit Table ({fields.length})
-                  </button>
-                </div>
+              <div className="space-y-5">
+                <HtmlFormViewport
+                  sanitizedHtml={sanitizedHtml}
+                  fields={fields}
+                  selectedFieldId={selectedFieldId}
+                  onSelectField={setSelectedFieldId}
+                />
 
-                {selectedFieldId && (
-                  <div className="hidden sm:flex items-center gap-2 text-xs text-slate-500 font-mono">
-                    <span>Selected input: {selectedFieldId}</span>
-                  </div>
-                )}
-              </div>
-
-              {activeTab === 'form' && (
-                <div className="space-y-5">
-                  <HtmlFormViewport
-                    sanitizedHtml={sanitizedHtml}
-                    fields={fields}
-                    selectedFieldId={selectedFieldId}
-                    onSelectField={setSelectedFieldId}
-                  />
-
+                <div ref={auditSectionRef}>
                   <FieldAuditPanel
                     fields={fields}
                     selectedFieldId={selectedFieldId}
                     isFetchingAll={isFetchingQueue}
+                    isExpanded={auditExpanded}
+                    onToggleExpand={() => setAuditExpanded((prev) => !prev)}
                     onSelectField={setSelectedFieldId}
                     onRetrySingleField={handleRetrySingleField}
                     onRetryAllFailed={handleRetryAllFailed}
                   />
                 </div>
-              )}
-
-              {activeTab === 'audit' && (
-                <FieldAuditPanel
-                  fields={fields}
-                  selectedFieldId={selectedFieldId}
-                  isFetchingAll={isFetchingQueue}
-                  onSelectField={setSelectedFieldId}
-                  onRetrySingleField={handleRetrySingleField}
-                  onRetryAllFailed={handleRetryAllFailed}
-                />
-              )}
+              </div>
             </>
           )}
         </main>

@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Loader2,
   MinusCircle,
@@ -15,6 +17,8 @@ interface FieldAuditPanelProps {
   fields: FieldFetchRecord[];
   selectedFieldId: string | null;
   isFetchingAll: boolean;
+  isExpanded?: boolean;
+  onToggleExpand?: () => void;
   onSelectField: (domId: string) => void;
   onRetrySingleField: (domId: string) => void;
   onRetryAllFailed: () => void;
@@ -65,12 +69,24 @@ export function FieldAuditPanel({
   fields,
   selectedFieldId,
   isFetchingAll,
+  isExpanded: controlledExpanded,
+  onToggleExpand,
   onSelectField,
   onRetrySingleField,
   onRetryAllFailed,
 }: FieldAuditPanelProps) {
+  const [internalExpanded, setInternalExpanded] = useState(false);
   const [filter, setFilter] = useState<FilterTab>('all');
   const [search, setSearch] = useState('');
+
+  const expanded = controlledExpanded !== undefined ? controlledExpanded : internalExpanded;
+  const handleToggleExpand = () => {
+    if (onToggleExpand) {
+      onToggleExpand();
+    } else {
+      setInternalExpanded((prev) => !prev);
+    }
+  };
 
   const counts = useMemo(() => {
     let success = 0;
@@ -115,21 +131,49 @@ export function FieldAuditPanel({
 
   return (
     <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-      <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-900">
-            Field-by-Field Processing Audit
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Individual analytics request status for every <code className="font-mono">deUid-cocUid-val</code> input in this template.
-          </p>
-        </div>
+      <div
+        className={`px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 ${
+          expanded ? 'border-b border-slate-200' : ''
+        }`}
+      >
+        <button
+          type="button"
+          onClick={handleToggleExpand}
+          aria-expanded={expanded}
+          className="flex items-start gap-2 text-left group focus-visible:outline-2 focus-visible:outline-[#147CD7] rounded"
+        >
+          <span className="mt-0.5 text-slate-400 group-hover:text-slate-700 transition-colors shrink-0">
+            {expanded ? (
+              <ChevronDown className="w-4 h-4" />
+            ) : (
+              <ChevronRight className="w-4 h-4" />
+            )}
+          </span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Field-by-Field Processing Audit
+              </h3>
+              <span className="text-xs text-slate-500 font-mono tabular-nums">
+                ({counts.all} fields · {counts.success} loaded
+                {counts.error > 0 ? ` · ${counts.error} failed` : ''}
+                {counts.unmapped > 0 ? ` · ${counts.unmapped} unmapped` : ''})
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Individual analytics request status for every <code className="font-mono">deUid-cocUid-val</code> input in this template.
+            </p>
+          </div>
+        </button>
 
         {counts.error > 0 && (
           <button
             type="button"
             disabled={isFetchingAll}
-            onClick={onRetryAllFailed}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRetryAllFailed();
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <RotateCw className="w-3.5 h-3.5" />
@@ -138,7 +182,9 @@ export function FieldAuditPanel({
         )}
       </div>
 
-      <div className="px-5 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+      {expanded && (
+        <>
+          <div className="px-5 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-md overflow-x-auto">
           {tabs.map((tab) => {
             const active = filter === tab.id;
@@ -295,9 +341,11 @@ export function FieldAuditPanel({
                 );
               })
             )}
-          </tbody>
-        </table>
-      </div>
+            </tbody>
+          </table>
+        </div>
+        </>
+      )}
     </section>
   );
 }

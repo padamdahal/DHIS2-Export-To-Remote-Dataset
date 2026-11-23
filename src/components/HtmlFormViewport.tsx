@@ -94,7 +94,7 @@ export function HtmlFormViewport({
     <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
       <div className="px-5 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
         <span className="font-medium text-slate-700">
-          Plain HTML Dataset Template Preview (Read-Only)
+          Dataset Template Preview (Read-Only)
         </span>
         <div className="flex flex-wrap items-center gap-4">
           <span className="inline-flex items-center gap-1.5">

@@ -196,8 +196,7 @@ export function QuickUserGuide({
           <span>
             <strong>Adding new local templates:</strong> Place any exported DHIS2 plain HTML form in{' '}
             <code className="font-mono">/public/templates/</code> and add an entry to{' '}
-            <code className="font-mono">/public/templates/registry.json</code>, or use{' '}
-            <strong>Open local .html file</strong> in the sidebar for immediate testing.
+            <code className="font-mono">/public/templates/registry.json</code>.
           </span>
           <ArrowRight className="w-3.5 h-3.5 text-slate-300 shrink-0 mt-0.5 hidden sm:block" />
         </div>

@@ -42,7 +42,6 @@ function HighlightedText({ text, query }: { text: string; query: string }) {
 
 interface TreeRowProps {
   node: OrgUnitNode;
-  depth: number;
   selectedId: string | null;
   expandedIds: Set<string>;
   searchQuery: string;
@@ -52,7 +51,6 @@ interface TreeRowProps {
 
 function TreeRow({
   node,
-  depth,
   selectedId,
   expandedIds,
   searchQuery,
@@ -71,12 +69,11 @@ function TreeRow({
   return (
     <li>
       <div
-        className={`group flex items-center gap-1.5 py-1.5 pr-2 rounded transition-colors text-[13px] ${
+        className={`group flex items-center gap-1.5 py-1.5 px-1.5 rounded transition-colors text-[13px] whitespace-nowrap ${
           isSelected
             ? 'bg-[#147CD7]/10 text-[#0D5FA8] font-medium'
             : 'text-slate-700 hover:bg-slate-100'
         }`}
-        style={{ paddingLeft: `${depth * 14 + 6}px` }}
       >
         {node.hasChildren ? (
           <button
@@ -105,9 +102,9 @@ function TreeRow({
         <button
           type="button"
           onClick={() => onSelect(node)}
-          className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 focus-visible:outline-2 focus-visible:outline-[#147CD7] rounded"
+          className="flex-1 text-left flex items-center justify-between gap-3 whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#147CD7] rounded"
         >
-          <span className="truncate">
+          <span className="whitespace-nowrap">
             <HighlightedText text={node.displayName} query={searchQuery} />
           </span>
           {node.code ? (
@@ -126,21 +123,17 @@ function TreeRow({
       </div>
 
       {node.loadError && isExpanded && (
-        <div
-          className="text-xs text-red-600 py-1 pr-2"
-          style={{ paddingLeft: `${(depth + 1) * 14 + 12}px` }}
-        >
+        <div className="text-xs text-red-600 py-1 pl-7 pr-2 whitespace-normal">
           {node.loadError}
         </div>
       )}
 
       {isExpanded && visibleChildren.length > 0 && (
-        <ul className="border-l border-slate-200 ml-[15px]">
+        <ul className="border-l border-slate-200 ml-3 pl-2 space-y-0.5">
           {visibleChildren.map((child) => (
             <TreeRow
               key={child.id}
               node={child}
-              depth={depth + 1}
               selectedId={selectedId}
               expandedIds={expandedIds}
               searchQuery={searchQuery}
@@ -210,7 +203,7 @@ export function OrgUnitTree({
         )}
       </div>
 
-      <div className="border border-slate-200 rounded-md bg-white max-h-[230px] overflow-y-auto p-1.5">
+      <div className="border border-slate-200 rounded-md bg-white max-h-[230px] overflow-auto p-1.5">
         {loadingRoots ? (
           <div className="space-y-2 p-2">
             <div className="h-5 bg-slate-100 rounded animate-pulse w-4/5" />
@@ -233,12 +226,11 @@ export function OrgUnitTree({
             No matching organisation units found.
           </div>
         ) : (
-          <ul className="space-y-0.5">
+          <ul className="space-y-0.5 min-w-max">
             {filteredRoots.map((root) => (
               <TreeRow
                 key={root.id}
                 node={root}
-                depth={0}
                 selectedId={selectedOrgUnit?.id ?? null}
                 expandedIds={expandedIds}
                 searchQuery={normalizedQuery}
