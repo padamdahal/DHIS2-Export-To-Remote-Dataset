@@ -548,14 +548,14 @@ function HmisReportingWorkspace() {
 
   return (
     <div className="flex-1 flex flex-col bg-[#F8FAFC] text-slate-900 min-h-0">
-      {/* Main Split Workspace: Sticky Configuration Sidebar + Dataset Verification Canvas */}
-      <div className="flex-1 flex flex-col md:flex-row min-h-0 items-start">
-        {/* Left Configuration Sidebar (Sticky on desktop/tablet) */}
+      {/* Main Split Workspace: Sticky Card Sidebar + Dataset Verification Canvas */}
+      <div className="flex-1 flex flex-col md:flex-row min-h-0 items-start p-5 lg:p-6 gap-5 lg:gap-6">
+        {/* Left Configuration Sidebar (Card style matching main blocks, content height, sticky on scroll) */}
         <aside
-          className={`w-full md:w-[296px] lg:w-[312px] md:shrink-0 bg-white border-b md:border-b-0 md:border-r border-slate-200 p-5 space-y-5 md:sticky md:overflow-y-auto ${
+          className={`w-full md:w-[296px] lg:w-[312px] md:shrink-0 bg-white border border-slate-200 rounded-lg p-5 space-y-5 md:sticky md:overflow-y-auto ${
             engine.isNativeHost
-              ? 'md:top-0 md:h-screen'
-              : 'md:top-9 md:h-[calc(100vh-2.25rem)]'
+              ? 'md:top-5 lg:top-6 md:max-h-[calc(100vh-2.5rem)] lg:max-h-[calc(100vh-3rem)]'
+              : 'md:top-14 lg:top-15 md:max-h-[calc(100vh-4.75rem)] lg:max-h-[calc(100vh-5.25rem)]'
           }`}
         >
           {/* 1. Dataset Selector */}
@@ -750,7 +750,7 @@ function HmisReportingWorkspace() {
         </aside>
 
         {/* Main Right Dataset Verification Canvas */}
-        <main className="flex-1 w-full min-w-0 p-5 lg:p-6 space-y-5">
+        <main className="flex-1 w-full min-w-0 space-y-5">
           {loadTemplateError && (
             <div className="flex items-start gap-2.5 p-4 rounded-lg border border-red-200 bg-red-50 text-sm text-red-800">
               <XCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
