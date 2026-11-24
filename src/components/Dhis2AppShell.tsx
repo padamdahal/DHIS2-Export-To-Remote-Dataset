@@ -152,8 +152,8 @@ export function Dhis2AppShell({ children }: { children: React.ReactNode }) {
             DHIS2 App Shell
           </span>
           <a
-            href="./hmis-reporting-capture-to-aggregate.zip"
-            download="hmis-reporting-capture-to-aggregate.zip"
+            href="./hmis-reporting.zip"
+            download="hmis-reporting.zip"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/20 text-white rounded transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />

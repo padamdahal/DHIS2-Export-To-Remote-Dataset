@@ -8,7 +8,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT, 'dist');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const ZIP_FILENAME = 'hmis-reporting-capture-to-aggregate.zip';
+const ZIP_FILENAME = 'hmis-reporting.zip';
 const PUBLIC_ZIP_PATH = path.join(PUBLIC_DIR, ZIP_FILENAME);
 const DIST_ZIP_PATH = path.join(DIST_DIR, ZIP_FILENAME);
 

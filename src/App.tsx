@@ -741,8 +741,8 @@ function HmisReportingWorkspace() {
             {!engine.isNativeHost && (
               <div className="pt-3 border-t border-slate-100">
                 <a
-                  href="./hmis-reporting-capture-to-aggregate.zip"
-                  download="hmis-reporting-capture-to-aggregate.zip"
+                  href="./hmis-reporting.zip"
+                  download="hmis-reporting.zip"
                   className="w-full h-9 inline-flex items-center justify-center gap-1.5 px-3 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-md transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5 text-[#2C6693]" />
