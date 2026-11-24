@@ -10,9 +10,12 @@ export interface DatasetTemplateEntry {
   syncedBy: string;
 }
 
+export type FormFillMode = 'cell-by-cell' | 'at-once';
+
 export interface DataStoreTemplateIndex {
   version: string;
   lastSourceUrl?: string;
+  formFillMode?: FormFillMode;
   updatedAt: string;
   updatedBy: string;
   templates: DatasetTemplateEntry[];

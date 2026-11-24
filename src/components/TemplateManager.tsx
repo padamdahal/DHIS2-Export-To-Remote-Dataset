@@ -42,6 +42,7 @@ import {
 import type {
   DatasetTemplateEntry,
   DataStoreTemplateIndex,
+  FormFillMode,
   HmisAuthMethod,
   HmisCredentials,
   RemoteHmisDatasetSummary,
@@ -49,6 +50,7 @@ import type {
 
 interface TemplateManagerProps {
   templates: DatasetTemplateEntry[];
+  formFillMode: FormFillMode;
   lastSourceUrl?: string;
   updatedAt?: string;
   updatedBy?: string;
@@ -97,6 +99,7 @@ function yieldFrame(): Promise<void> {
 
 export function TemplateManager({
   templates,
+  formFillMode,
   lastSourceUrl,
   updatedAt,
   updatedBy,
@@ -113,6 +116,7 @@ export function TemplateManager({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [savingMetaId, setSavingMetaId] = useState<string | null>(null);
+  const [savingFillMode, setSavingFillMode] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [tableNotice, setTableNotice] = useState<{
@@ -229,7 +233,12 @@ export function TemplateManager({
     setTableNotice(null);
     try {
       const updated = templates.map((t) => (t.id === tplId ? { ...t, name: trimmed } : t));
-      const nextIndex = await saveTemplateIndexMetadata(engine, updated, lastSourceUrl);
+      const nextIndex = await saveTemplateIndexMetadata(
+        engine,
+        updated,
+        lastSourceUrl,
+        formFillMode
+      );
       onTemplatesChanged(nextIndex);
       setEditingId(null);
       setEditingName('');
@@ -240,6 +249,28 @@ export function TemplateManager({
       });
     } finally {
       setSavingMetaId(null);
+    }
+  };
+
+  const handleChangeFillMode = async (nextMode: FormFillMode) => {
+    if (nextMode === formFillMode || savingFillMode) return;
+    setSavingFillMode(true);
+    setTableNotice(null);
+    try {
+      const nextIndex = await saveTemplateIndexMetadata(
+        engine,
+        templates,
+        lastSourceUrl,
+        nextMode
+      );
+      onTemplatesChanged(nextIndex);
+    } catch (err) {
+      setTableNotice({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Failed to save form fill preference.',
+      });
+    } finally {
+      setSavingFillMode(false);
     }
   };
 
@@ -254,7 +285,12 @@ export function TemplateManager({
     setSavingMetaId(moved.id);
     setTableNotice(null);
     try {
-      const nextIndex = await saveTemplateIndexMetadata(engine, reordered, lastSourceUrl);
+      const nextIndex = await saveTemplateIndexMetadata(
+        engine,
+        reordered,
+        lastSourceUrl,
+        formFillMode
+      );
       onTemplatesChanged(nextIndex);
     } catch (err) {
       setTableNotice({
@@ -274,6 +310,7 @@ export function TemplateManager({
         datasetId,
         existingTemplates: templates,
         lastSourceUrl,
+        formFillMode,
       });
       onTemplatesChanged(nextIndex);
       setConfirmDeleteId(null);
@@ -384,6 +421,7 @@ export function TemplateManager({
           detail,
           sourceUrl: sourceServerUrl,
           existingTemplates: workingTemplates,
+          formFillMode,
         });
 
         workingTemplates = nextIndex.templates;
@@ -418,25 +456,22 @@ export function TemplateManager({
     }
   };
 
-  const handleRefreshSingle = async (tpl: DatasetTemplateEntry) => {
+  const handleRefreshAll = async () => {
+    if (templates.length === 0) return;
     if (!connectedServer) {
-      if (tpl.sourceUrl) {
-        setUrlInput(tpl.sourceUrl);
+      const preferredUrl = lastSourceUrl || templates.find((t) => t.sourceUrl)?.sourceUrl;
+      if (preferredUrl) {
+        setUrlInput(preferredUrl);
       }
       setTableNotice({
         tone: 'info',
-        text: `Connect to your target HMIS server below to refresh "${tpl.name}".`,
+        text: 'Connect to your target HMIS server below to refresh all templates.',
       });
       connectSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       urlInputRef.current?.focus();
       return;
     }
 
-    await runSequentialPull([{ id: tpl.id, name: tpl.name }], connectedServer.url);
-  };
-
-  const handleRefreshAll = async () => {
-    if (!connectedServer || templates.length === 0) return;
     await runSequentialPull(
       templates.map((t) => ({ id: t.id, name: t.name })),
       connectedServer.url
@@ -547,17 +582,67 @@ export function TemplateManager({
               Reload
             </button>
 
-            {connectedServer && templates.length > 0 && (
+            {templates.length > 0 && (
               <button
                 type="button"
                 disabled={pullProgress.active}
-                onClick={handleRefreshAll}
+                onClick={() => void handleRefreshAll()}
                 className="h-8 px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-white bg-[#147CD7] hover:bg-[#0D5FA8] rounded-md disabled:opacity-50 whitespace-nowrap shrink-0"
               >
                 <CloudDownload className="w-3.5 h-3.5" />
                 Refresh All ({templates.length})
               </button>
             )}
+          </div>
+        </div>
+
+        {/* Form Fill Mode Preference Bar */}
+        <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
+            <div className="text-xs font-semibold text-slate-800">Form Fill Mode</div>
+            <p className="text-[11px] text-slate-500">
+              Requests and Process Audit logging always run field by field. Fill at once is the default; use Cell by cell for debugging.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {savingFillMode && (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400 shrink-0" />
+            )}
+            <div
+              role="radiogroup"
+              aria-label="Form fill mode"
+              className="inline-flex p-0.5 bg-slate-200/70 rounded-md border border-slate-200 text-xs"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={formFillMode === 'at-once'}
+                disabled={savingFillMode}
+                onClick={() => void handleChangeFillMode('at-once')}
+                className={`px-3 py-1 font-medium rounded transition-colors whitespace-nowrap ${
+                  formFillMode === 'at-once'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Fill at once
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={formFillMode === 'cell-by-cell'}
+                disabled={savingFillMode}
+                onClick={() => void handleChangeFillMode('cell-by-cell')}
+                className={`px-3 py-1 font-medium rounded transition-colors whitespace-nowrap ${
+                  formFillMode === 'cell-by-cell'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Cell by cell
+              </button>
+            </div>
           </div>
         </div>
 
@@ -869,31 +954,19 @@ export function TemplateManager({
                               </button>
                             </div>
                           ) : (
-                            <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={pullProgress.active || isSaving}
-                                onClick={() => void handleRefreshSingle(tpl)}
-                                title="Pull latest HTML form from target HMIS"
-                                className="px-2 py-1 inline-flex items-center gap-1 text-xs font-medium text-[#0D5FA8] hover:bg-blue-50 rounded disabled:opacity-40 whitespace-nowrap shrink-0"
-                              >
-                                <RefreshCw className="w-3 h-3" />
-                                Refresh
-                              </button>
-                              <button
-                                type="button"
-                                disabled={pullProgress.active || isSaving}
-                                onClick={() => {
-                                  setEditingId(null);
-                                  setConfirmDeleteId(tpl.id);
-                                }}
-                                title="Remove template from DHIS2 DataStore"
-                                className="px-2 py-1 inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-red-700 hover:bg-red-50 rounded disabled:opacity-40 whitespace-nowrap shrink-0"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                Remove
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              disabled={pullProgress.active || isSaving}
+                              onClick={() => {
+                                setEditingId(null);
+                                setConfirmDeleteId(tpl.id);
+                              }}
+                              title="Remove template from DHIS2 DataStore"
+                              className="px-2 py-1 inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-red-700 hover:bg-red-50 rounded disabled:opacity-40 whitespace-nowrap shrink-0"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              Remove
+                            </button>
                           )}
                         </td>
                       </tr>

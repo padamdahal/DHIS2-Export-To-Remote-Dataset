@@ -134,8 +134,11 @@ function HmisReportingWorkspace() {
   } | null>(null);
   const [sanitizedHtml, setSanitizedHtml] = useState<string>('');
   const [fields, setFields] = useState<FieldFetchRecord[]>([]);
+  const [formResetVersion, setFormResetVersion] = useState<number>(0);
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [loadTemplateError, setLoadTemplateError] = useState<string | null>(null);
+
+  const formFillMode = templateIndexMeta?.formFillMode ?? 'at-once';
 
   // One-by-one async queue execution state (non-blocking UI)
   const [isFetchingQueue, setIsFetchingQueue] = useState(false);
@@ -394,6 +397,7 @@ function HmisReportingWorkspace() {
 
       setSanitizedHtml(parsed.sanitizedHtml);
       setFields(parsed.fields);
+      setFormResetVersion((prev) => prev + 1);
       setLoadedContext({
         dataset: selectedDataset,
         orgUnit: selectedOrgUnit,
@@ -761,6 +765,7 @@ function HmisReportingWorkspace() {
           {activeTab === 'templates' && engine.canManageTemplates ? (
             <TemplateManager
               templates={templates}
+              formFillMode={formFillMode}
               lastSourceUrl={templateIndexMeta?.lastSourceUrl}
               updatedAt={templateIndexMeta?.updatedAt}
               updatedBy={templateIndexMeta?.updatedBy}
@@ -1005,6 +1010,9 @@ function HmisReportingWorkspace() {
                   sanitizedHtml={sanitizedHtml}
                   fields={fields}
                   selectedFieldId={selectedFieldId}
+                  fillMode={formFillMode}
+                  isFetchingQueue={isFetchingQueue}
+                  resetVersion={formResetVersion}
                   onSelectField={setSelectedFieldId}
                 />
 

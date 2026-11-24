@@ -4,6 +4,7 @@ import type {
   DatasetTemplateEntry,
   DataStoreTemplateDocument,
   DataStoreTemplateIndex,
+  FormFillMode,
   RemoteHmisDatasetDetail,
 } from '../types/hmis';
 
@@ -51,12 +52,13 @@ export async function savePulledTemplateToDataStore(
     detail: RemoteHmisDatasetDetail;
     sourceUrl: string;
     existingTemplates: DatasetTemplateEntry[];
+    formFillMode?: FormFillMode;
   }
 ): Promise<{
   savedEntry: DatasetTemplateEntry;
   nextIndex: DataStoreTemplateIndex;
 }> {
-  const { detail, sourceUrl, existingTemplates } = params;
+  const { detail, sourceUrl, existingTemplates, formFillMode } = params;
   const rawHtml = detail.dataEntryForm?.htmlCode || '';
   if (!rawHtml.trim()) {
     throw new Error(`Dataset "${detail.name}" does not have custom HTML form content.`);
@@ -106,6 +108,7 @@ export async function savePulledTemplateToDataStore(
   const nextIndex: DataStoreTemplateIndex = {
     version: '2.0',
     lastSourceUrl: sourceUrl,
+    formFillMode: formFillMode ?? 'at-once',
     updatedAt: now,
     updatedBy: actor,
     templates: normalizedTemplates,
@@ -118,7 +121,8 @@ export async function savePulledTemplateToDataStore(
 export async function saveTemplateIndexMetadata(
   engine: Dhis2Engine,
   templates: DatasetTemplateEntry[],
-  lastSourceUrl?: string
+  lastSourceUrl?: string,
+  formFillMode?: FormFillMode
 ): Promise<DataStoreTemplateIndex> {
   const now = new Date().toISOString();
   const actor = engine.connectedUser || 'DHIS2 Admin';
@@ -131,6 +135,7 @@ export async function saveTemplateIndexMetadata(
   const nextIndex: DataStoreTemplateIndex = {
     version: '2.0',
     lastSourceUrl,
+    formFillMode: formFillMode ?? 'at-once',
     updatedAt: now,
     updatedBy: actor,
     templates: normalizedTemplates,
@@ -146,14 +151,15 @@ export async function deleteTemplateFromDataStore(
     datasetId: string;
     existingTemplates: DatasetTemplateEntry[];
     lastSourceUrl?: string;
+    formFillMode?: FormFillMode;
   }
 ): Promise<DataStoreTemplateIndex> {
-  const { datasetId, existingTemplates, lastSourceUrl } = params;
+  const { datasetId, existingTemplates, lastSourceUrl, formFillMode } = params;
   await engine.dataStoreDelete(templateKeyForDatasetId(datasetId));
 
   const remaining = existingTemplates
     .filter((t) => t.id !== datasetId)
     .map((t, idx) => ({ ...t, order: idx }));
 
-  return await saveTemplateIndexMetadata(engine, remaining, lastSourceUrl);
+  return await saveTemplateIndexMetadata(engine, remaining, lastSourceUrl, formFillMode);
 }
