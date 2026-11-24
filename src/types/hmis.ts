@@ -2,14 +2,49 @@ export interface DatasetTemplateEntry {
   id: string;
   code: string;
   name: string;
-  file: string;
-  description: string;
+  description?: string;
+  order: number;
+  fieldCount: number;
+  sourceUrl?: string;
+  syncedAt: string;
+  syncedBy: string;
 }
 
-export interface TemplateRegistry {
+export interface DataStoreTemplateIndex {
   version: string;
-  description: string;
+  lastSourceUrl?: string;
+  updatedAt: string;
+  updatedBy: string;
   templates: DatasetTemplateEntry[];
+}
+
+export interface DataStoreTemplateDocument {
+  id: string;
+  code: string;
+  name: string;
+  htmlCode: string;
+  fieldCount: number;
+  sourceUrl?: string;
+  syncedAt: string;
+  syncedBy: string;
+}
+
+export interface RemoteHmisDatasetSummary {
+  id: string;
+  code?: string;
+  name: string;
+  dataEntryForm?: {
+    id: string;
+    name?: string;
+  };
+}
+
+export interface RemoteHmisDatasetDetail extends RemoteHmisDatasetSummary {
+  dataEntryForm?: {
+    id: string;
+    name?: string;
+    htmlCode?: string;
+  };
 }
 
 export interface OrgUnitNode {

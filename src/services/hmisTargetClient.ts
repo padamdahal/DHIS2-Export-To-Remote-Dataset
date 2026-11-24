@@ -4,6 +4,8 @@ import type {
   Dhis2ImportConflict,
   Dhis2ImportCount,
   HmisCredentials,
+  RemoteHmisDatasetDetail,
+  RemoteHmisDatasetSummary,
   SubmissionResult,
 } from '../types/hmis';
 
@@ -266,4 +268,132 @@ export async function submitDatasetToTargetHmis(params: {
   });
 
   return parseDhis2SubmissionResponse(res, targetBaseUrl);
+}
+
+const DHIS2_UID_PATTERN = /^[A-Za-z0-9_-]{4,64}$/;
+
+export async function fetchTargetHmisDatasetCatalog(params: {
+  targetBaseUrl: string;
+  credentials: HmisCredentials;
+}): Promise<{
+  authenticatedUser: string;
+  datasets: RemoteHmisDatasetSummary[];
+}> {
+  const { targetBaseUrl, credentials } = params;
+  const authHeader = buildDhis2AuthHeader(credentials);
+
+  const meRes = await callTargetHmisApi({
+    targetBaseUrl,
+    endpoint: '/api/me.json?fields=id,username,displayName',
+    method: 'GET',
+    authHeader,
+  });
+
+  if (!meRes.ok) {
+    if (meRes.status === 401 || meRes.status === 403) {
+      throw new Error(
+        `Authentication failed (HTTP ${meRes.status}). Verify your ${
+          credentials.method === 'pat' ? 'Personal Access Token' : 'username and password'
+        }.`
+      );
+    }
+    throw new Error(`Target HMIS returned HTTP ${meRes.status} (${meRes.statusText}).`);
+  }
+
+  const meData = meRes.data as { displayName?: string; username?: string } | null;
+  const authenticatedUser = meData?.displayName || meData?.username || 'Authenticated HMIS User';
+
+  const dsRes = await callTargetHmisApi({
+    targetBaseUrl,
+    endpoint:
+      '/api/dataSets.json?fields=id,code,name,displayName,dataEntryForm[id,name]&paging=false',
+    method: 'GET',
+    authHeader,
+  });
+
+  if (!dsRes.ok) {
+    throw new Error(
+      `Failed to list datasets from target HMIS (HTTP ${dsRes.status} ${dsRes.statusText}).`
+    );
+  }
+
+  const rawData = dsRes.data as {
+    dataSets?: Array<{
+      id: string;
+      code?: string;
+      name?: string;
+      displayName?: string;
+      dataEntryForm?: { id?: string; name?: string };
+    }>;
+  } | null;
+
+  const datasets: RemoteHmisDatasetSummary[] = (Array.isArray(rawData?.dataSets)
+    ? rawData.dataSets
+    : []
+  )
+    .filter((ds) => Boolean(ds?.id && ds?.dataEntryForm?.id))
+    .map((ds) => ({
+      id: ds.id,
+      code: ds.code || undefined,
+      name: ds.displayName || ds.name || ds.id,
+      dataEntryForm: ds.dataEntryForm?.id
+        ? { id: ds.dataEntryForm.id, name: ds.dataEntryForm.name }
+        : undefined,
+    }))
+    .sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+    );
+
+  return { authenticatedUser, datasets };
+}
+
+export async function fetchTargetHmisDatasetForm(params: {
+  targetBaseUrl: string;
+  credentials: HmisCredentials;
+  datasetId: string;
+}): Promise<RemoteHmisDatasetDetail> {
+  const { targetBaseUrl, credentials, datasetId } = params;
+  if (!DHIS2_UID_PATTERN.test(datasetId)) {
+    throw new Error(`Invalid dataset UID "${datasetId}".`);
+  }
+
+  const authHeader = buildDhis2AuthHeader(credentials);
+  const res = await callTargetHmisApi({
+    targetBaseUrl,
+    endpoint: `/api/dataSets/${encodeURIComponent(datasetId)}.json?fields=id,code,name,displayName,dataEntryForm[id,name,htmlCode]`,
+    method: 'GET',
+    authHeader,
+  });
+
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`Authentication expired or unauthorized (HTTP ${res.status}).`);
+    }
+    throw new Error(`Failed to fetch dataset ${datasetId} (HTTP ${res.status} ${res.statusText}).`);
+  }
+
+  const ds = res.data as {
+    id?: string;
+    code?: string;
+    name?: string;
+    displayName?: string;
+    dataEntryForm?: { id?: string; name?: string; htmlCode?: string };
+  } | null;
+
+  if (!ds?.id || !ds.dataEntryForm?.htmlCode) {
+    throw new Error(
+      `Dataset "${ds?.displayName || ds?.name || datasetId}" does not contain custom HTML form markup.`
+    );
+  }
+
+  return {
+    id: ds.id,
+    code: ds.code || undefined,
+    name: ds.displayName || ds.name || ds.id,
+    dataEntryForm: {
+      id: ds.dataEntryForm.id || '',
+      name: ds.dataEntryForm.name,
+      htmlCode: ds.dataEntryForm.htmlCode,
+    },
+  };
 }

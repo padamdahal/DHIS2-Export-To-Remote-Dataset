@@ -362,7 +362,7 @@ export function Dhis2AppShell({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen flex flex-col">
       {/* In dev App Shell mode only, show compact DHIS2 server switcher strip above the app */}
       {!engine.isNativeHost && (
-        <div className="h-9 bg-[#1E4768] text-white/90 px-6 flex items-center justify-between gap-4 text-xs border-b border-[#163650]">
+        <div className="sticky top-0 z-30 h-9 bg-[#1E4768] text-white/90 px-5 flex items-center justify-between gap-4 text-xs border-b border-[#163650]">
           <div className="flex items-center gap-2 min-w-0 truncate">
             <span className="font-semibold text-white shrink-0">DHIS2 App Shell</span>
             <span aria-hidden="true" className="text-white/40">·</span>

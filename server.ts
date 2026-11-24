@@ -11,20 +11,17 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const ALLOWED_ENDPOINTS: Array<{ method: 'GET' | 'POST'; pattern: RegExp }> = [
-  { method: 'GET', pattern: /^\/api\/me\.json(\?.*)?$/ },
-  { method: 'GET', pattern: /^\/api\/organisationUnits(\?.*)?$/ },
-  { method: 'GET', pattern: /^\/api\/completeDataSetRegistrations(\?.*)?$/ },
-  { method: 'POST', pattern: /^\/api\/dataValueSets(\?.*)?$/ },
-];
-
-const ALLOWED_SHELL_ENDPOINTS: RegExp[] = [
+const ALLOWED_SHELL_GET_ENDPOINTS: RegExp[] = [
   /^\/api\/me\.json(\?.*)?$/,
   /^\/api\/system\/info(\.json)?(\?.*)?$/,
   /^\/api\/organisationUnits\/[A-Za-z0-9_-]+\.json(\?.*)?$/,
   /^\/api\/programIndicators(\.json)?(\?.*)?$/,
   /^\/api\/analytics\.json(\?.*)?$/,
+  /^\/api\/dataStore\/hmis-reporting-templates(\/[A-Za-z0-9_-]+)?(\?.*)?$/,
 ];
+
+const ALLOWED_SHELL_DATASTORE_WRITE_PATTERN =
+  /^\/api\/dataStore\/hmis-reporting-templates\/[A-Za-z0-9_-]+$/;
 
 function isPrivateOrReservedIp(ip: string): boolean {
   const family = net.isIP(ip);
@@ -62,22 +59,22 @@ function isPrivateOrReservedIp(ip: string): boolean {
 
 async function validateTargetBaseUrl(rawUrl: string): Promise<URL> {
   if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0 || rawUrl.length > 512) {
-    throw new Error('A valid target HMIS URL is required.');
+    throw new Error('A valid DHIS2 server URL is required.');
   }
 
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
   } catch {
-    throw new Error('Target HMIS URL is not a valid URL.');
+    throw new Error('DHIS2 server URL is not a valid URL.');
   }
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Target HMIS URL must use https:// or http://.');
+    throw new Error('DHIS2 server URL must use https:// or http://.');
   }
 
   if (parsed.username || parsed.password) {
-    throw new Error('Do not embed credentials inside the target URL.');
+    throw new Error('Do not embed credentials inside the server URL.');
   }
 
   const host = parsed.hostname.toLowerCase();
@@ -100,39 +97,48 @@ async function validateTargetBaseUrl(rawUrl: string): Promise<URL> {
     try {
       records = await dns.lookup(host, { all: true });
     } catch {
-      throw new Error(`Unable to resolve target host "${host}". Check the URL or network connectivity.`);
+      throw new Error(`Unable to resolve server host "${host}". Check the URL or network connectivity.`);
     }
     if (!records.length || records.some((r) => isPrivateOrReservedIp(r.address))) {
-      throw new Error('Target host resolves to a restricted network address.');
+      throw new Error('Server host resolves to a restricted network address.');
     }
   }
 
   return parsed;
 }
 
-function validateEndpoint(method: string, endpoint: string): { method: 'GET' | 'POST'; cleanEndpoint: string } {
-  if (method !== 'GET' && method !== 'POST') {
-    throw new Error('Only GET and POST DHIS2 endpoints are supported.');
-  }
-  if (typeof endpoint !== 'string' || !endpoint.startsWith('/api/') || endpoint.includes('..') || endpoint.includes('\\')) {
-    throw new Error('Invalid DHIS2 API endpoint path.');
-  }
-  const matched = ALLOWED_ENDPOINTS.some((rule) => rule.method === method && rule.pattern.test(endpoint));
-  if (!matched) {
-    throw new Error('Requested DHIS2 endpoint is not permitted by this proxy.');
-  }
-  return { method, cleanEndpoint: endpoint };
-}
+type ShellHttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
 
-function validateShellEndpoint(endpoint: string): string {
-  if (typeof endpoint !== 'string' || !endpoint.startsWith('/api/') || endpoint.includes('..') || endpoint.includes('\\')) {
+function validateShellRequest(
+  rawMethod: unknown,
+  endpoint: unknown
+): { method: ShellHttpMethod; cleanEndpoint: string } {
+  const method = (typeof rawMethod === 'string' ? rawMethod.toUpperCase() : 'GET') as ShellHttpMethod;
+  if (method !== 'GET' && method !== 'POST' && method !== 'PUT' && method !== 'DELETE') {
+    throw new Error('Unsupported HTTP method for DHIS2 App Shell proxy.');
+  }
+  if (
+    typeof endpoint !== 'string' ||
+    !endpoint.startsWith('/api/') ||
+    endpoint.includes('..') ||
+    endpoint.includes('\\')
+  ) {
     throw new Error('Invalid DHIS2 App Shell API endpoint path.');
   }
-  const matched = ALLOWED_SHELL_ENDPOINTS.some((pattern) => pattern.test(endpoint));
-  if (!matched) {
-    throw new Error('Requested DHIS2 endpoint is not permitted by the dev shell proxy.');
+
+  if (method === 'GET') {
+    const matched = ALLOWED_SHELL_GET_ENDPOINTS.some((pattern) => pattern.test(endpoint));
+    if (!matched) {
+      throw new Error('Requested DHIS2 endpoint is not permitted by the dev shell proxy.');
+    }
+    return { method, cleanEndpoint: endpoint };
   }
-  return endpoint;
+
+  // Only allow DataStore writes inside the dedicated hmis-reporting-templates namespace
+  if (!ALLOWED_SHELL_DATASTORE_WRITE_PATTERN.test(endpoint)) {
+    throw new Error('Write operations are only permitted on the hmis-reporting-templates DataStore namespace.');
+  }
+  return { method, cleanEndpoint: endpoint };
 }
 
 async function startServer() {
@@ -140,77 +146,12 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '5mb' }));
 
-  app.post('/api/hmis-proxy', async (req, res) => {
+  app.post('/api/d2-shell-proxy', async (req, res) => {
     try {
       const { targetBaseUrl, endpoint, method = 'GET', authHeader, body } = req.body ?? {};
 
       const baseUrl = await validateTargetBaseUrl(targetBaseUrl);
-      const { method: safeMethod, cleanEndpoint } = validateEndpoint(method, endpoint);
-
-      if (
-        typeof authHeader !== 'string' ||
-        (!authHeader.startsWith('Basic ') && !authHeader.startsWith('ApiToken '))
-      ) {
-        res.status(400).json({
-          error: 'Valid Basic or ApiToken authorization header is required.',
-        });
-        return;
-      }
-
-      const basePath = baseUrl.pathname.replace(/\/+$/, '');
-      const fullUrl = `${baseUrl.origin}${basePath}${cleanEndpoint}`;
-
-      const controller = new AbortController();
-      const timeoutMs = safeMethod === 'POST' ? 60000 : 20000;
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-      try {
-        const upstreamRes = await fetch(fullUrl, {
-          method: safeMethod,
-          headers: {
-            Authorization: authHeader,
-            Accept: 'application/json',
-            ...(safeMethod === 'POST' ? { 'Content-Type': 'application/json' } : {}),
-          },
-          body: safeMethod === 'POST' ? JSON.stringify(body ?? {}) : undefined,
-          signal: controller.signal,
-          redirect: 'manual',
-        });
-
-        const rawText = await upstreamRes.text();
-        let parsedBody: unknown = rawText;
-        try {
-          parsedBody = rawText ? JSON.parse(rawText) : null;
-        } catch {
-          parsedBody = rawText;
-        }
-
-        res.status(200).json({
-          ok: upstreamRes.ok,
-          status: upstreamRes.status,
-          statusText: upstreamRes.statusText,
-          data: parsedBody,
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-    } catch (err) {
-      const isAbort = err instanceof Error && err.name === 'AbortError';
-      const message = isAbort
-        ? 'Request to target HMIS server timed out.'
-        : err instanceof Error
-          ? err.message
-          : 'Failed to reach target HMIS server.';
-      res.status(isAbort ? 504 : 400).json({ error: message });
-    }
-  });
-
-  app.post('/api/d2-shell-proxy', async (req, res) => {
-    try {
-      const { targetBaseUrl, endpoint, authHeader } = req.body ?? {};
-
-      const baseUrl = await validateTargetBaseUrl(targetBaseUrl);
-      const cleanEndpoint = validateShellEndpoint(endpoint);
+      const { method: safeMethod, cleanEndpoint } = validateShellRequest(method, endpoint);
 
       if (
         typeof authHeader !== 'string' ||
@@ -229,12 +170,15 @@ async function startServer() {
       const timer = setTimeout(() => controller.abort(), 30000);
 
       try {
+        const hasBody = safeMethod === 'POST' || safeMethod === 'PUT';
         const upstreamRes = await fetch(fullUrl, {
-          method: 'GET',
+          method: safeMethod,
           headers: {
             Authorization: authHeader,
             Accept: 'application/json',
+            ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
           },
+          body: hasBody ? JSON.stringify(body ?? {}) : undefined,
           signal: controller.signal,
           redirect: 'manual',
         });
@@ -264,61 +208,6 @@ async function startServer() {
           ? err.message
           : 'Failed to connect to DHIS2 server.';
       res.status(isAbort ? 504 : 400).json({ error: message });
-    }
-  });
-
-  app.get('/api/local-templates', async (_req, res) => {
-    try {
-      const templatesDir = path.resolve(__dirname, 'public', 'templates');
-      const fsPromises = await import('node:fs/promises');
-      let registered: Array<{
-        id: string;
-        code: string;
-        name: string;
-        file: string;
-        description: string;
-      }> = [];
-
-      try {
-        const regRaw = await fsPromises.readFile(path.join(templatesDir, 'registry.json'), 'utf8');
-        const parsed = JSON.parse(regRaw);
-        if (Array.isArray(parsed?.templates)) {
-          registered = parsed.templates;
-        }
-      } catch {
-        // registry.json optional when auto-discovering
-      }
-
-      const entries = await fsPromises.readdir(templatesDir, { withFileTypes: true });
-      const htmlFiles = entries
-        .filter((e) => e.isFile() && /\.html?$/i.test(e.name))
-        .map((e) => e.name)
-        .sort((a, b) => a.localeCompare(b));
-
-      const existingFiles = new Set(htmlFiles);
-      const validRegistered = registered.filter((t) => existingFiles.has(t.file));
-      const registeredFiles = new Set(validRegistered.map((t) => t.file));
-
-      const autoDiscovered = htmlFiles
-        .filter((file) => !registeredFiles.has(file))
-        .map((file) => {
-          const cleanName = file.replace(/\.html?$/i, '');
-          const slugId = cleanName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 11) || 'localDs0001';
-          return {
-            id: slugId,
-            code: 'LOCAL-HTML',
-            name: cleanName,
-            file,
-            description: `Auto-discovered local plain-HTML dataset template (${file}).`,
-          };
-        });
-
-      res.status(200).json({
-        version: '1.0',
-        templates: [...validRegistered, ...autoDiscovered],
-      });
-    } catch {
-      res.status(500).json({ error: 'Unable to read local templates directory.' });
     }
   });
 

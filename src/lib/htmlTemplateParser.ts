@@ -8,9 +8,74 @@ export interface ParsedTemplateResult {
   fields: FieldFetchRecord[];
 }
 
+const DOMPURIFY_CONFIG = {
+  USE_PROFILES: { html: true },
+  ADD_TAGS: ['input', 'select', 'textarea', 'option', 'label'],
+  ADD_ATTR: [
+    'id',
+    'name',
+    'type',
+    'value',
+    'title',
+    'colspan',
+    'rowspan',
+    'class',
+    'style',
+    'align',
+    'border',
+    'cellpadding',
+    'cellspacing',
+  ],
+  FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'base', 'meta', 'link'],
+  FORBID_ATTR: [
+    'onerror',
+    'onload',
+    'onclick',
+    'onmouseover',
+    'onfocus',
+    'oninput',
+    'onchange',
+    'disabled',
+  ],
+};
+
 /**
- * Sanitizes a plain-HTML DHIS2 dataset template using DOMPurify (stripping
- * scripts, global style blocks, iframes, inline event handlers, and unsafe URLs)
+ * Sanitizes raw DHIS2 custom form HTML prior to saving in DataStore and counts
+ * unique `<dataElementUid>-<categoryOptionComboUid>-val` inputs.
+ */
+export function sanitizeDatasetHtmlForStorage(rawHtml: string): {
+  sanitizedHtml: string;
+  fieldCount: number;
+} {
+  const sanitized = DOMPurify.sanitize(rawHtml, DOMPURIFY_CONFIG);
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(sanitized, 'text/html');
+
+  const inputNodes = Array.from(
+    doc.body.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      'input[id], select[id], textarea[id]'
+    )
+  );
+
+  const seen = new Set<string>();
+  for (const el of inputNodes) {
+    el.removeAttribute('disabled');
+    el.setAttribute('readonly', 'true');
+    const domId = el.getAttribute('id') || '';
+    if (domId && domId.split('-').length === 3) {
+      seen.add(domId);
+    }
+  }
+
+  return {
+    sanitizedHtml: doc.body.innerHTML,
+    fieldCount: seen.size,
+  };
+}
+
+/**
+ * Sanitizes a DHIS2 dataset template using DOMPurify (stripping scripts,
+ * global style blocks, iframes, inline event handlers, and unsafe URLs)
  * and parses every `<dataElementUid>-<categoryOptionComboUid>-val` field, matching
  * it against local Program Indicators using the two-tier mapping rule.
  */
@@ -18,13 +83,7 @@ export function sanitizeAndParseDatasetHtml(
   rawHtml: string,
   programIndicators: ProgramIndicator[]
 ): ParsedTemplateResult {
-  const sanitized = DOMPurify.sanitize(rawHtml, {
-    USE_PROFILES: { html: true },
-    ADD_TAGS: ['input', 'select', 'textarea', 'option', 'label'],
-    ADD_ATTR: ['id', 'name', 'type', 'value', 'title', 'colspan', 'rowspan', 'class', 'style', 'align', 'border', 'cellpadding', 'cellspacing'],
-    FORBID_TAGS: ['script', 'style', 'iframe', 'object', 'embed', 'form', 'base', 'meta', 'link'],
-    FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover', 'onfocus', 'oninput', 'onchange', 'disabled'],
-  });
+  const sanitized = DOMPurify.sanitize(rawHtml, DOMPURIFY_CONFIG);
 
   const parser = new DOMParser();
   const doc = parser.parseFromString(sanitized, 'text/html');

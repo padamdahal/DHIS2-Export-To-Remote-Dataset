@@ -2,6 +2,20 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { buildDhis2AuthHeader } from './hmisTargetClient';
 import type { HmisCredentials, OrgUnitNode, ProgramIndicator } from '../types/hmis';
 
+export const TEMPLATE_DATASTORE_NAMESPACE = 'hmis-reporting-templates';
+const DATASTORE_KEY_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
+
+const TEMPLATE_ADMIN_AUTHORITIES = new Set([
+  'ALL',
+  'F_DATASTORE_ADD',
+  'F_HMIS_TEMPLATE_ADMIN',
+  'M_dhis-web-datastore',
+]);
+
+export function hasTemplateAdminAuthority(authorities: string[]): boolean {
+  return authorities.some((auth) => TEMPLATE_ADMIN_AUTHORITIES.has(auth));
+}
+
 export interface SingleFieldAnalyticsResult {
   value: number;
   rawRow?: [string, string];
@@ -12,6 +26,7 @@ export interface DevShellConnection {
   serverUrl: string;
   authHeader: string;
   connectedUser: string;
+  authorities: string[];
   dhis2Version?: string;
   systemName?: string;
 }
@@ -23,6 +38,8 @@ export interface Dhis2Engine {
   isNativeHost: boolean;
   activeServerUrl: string;
   connectedUser: string;
+  authorities: string[];
+  canManageTemplates: boolean;
   dhis2Version?: string;
   systemName?: string;
   connectDevShell: (serverUrl: string, credentials: HmisCredentials) => Promise<DevShellConnection>;
@@ -38,6 +55,9 @@ export interface Dhis2Engine {
     attempt: number;
     signal?: AbortSignal;
   }) => Promise<SingleFieldAnalyticsResult>;
+  dataStoreGet: <T>(key: string) => Promise<T | null>;
+  dataStoreSave: <T>(key: string, value: T) => Promise<void>;
+  dataStoreDelete: (key: string) => Promise<void>;
 }
 
 /**
@@ -70,23 +90,49 @@ function detectLocalDhis2BaseUrl(): string {
   return origin;
 }
 
-async function fetchViaDevShellProxy(
-  serverUrl: string,
-  authHeader: string,
-  endpoint: string,
-  signal?: AbortSignal
-): Promise<{ ok: boolean; status: number; statusText: string; data: unknown }> {
+type Dhis2HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
+
+interface Dhis2RawResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  data: unknown;
+}
+
+async function fetchViaDevShellProxy(params: {
+  serverUrl: string;
+  authHeader: string;
+  endpoint: string;
+  method?: Dhis2HttpMethod;
+  body?: unknown;
+  signal?: AbortSignal;
+}): Promise<Dhis2RawResponse> {
+  const { serverUrl, authHeader, endpoint, method = 'GET', body, signal } = params;
   const res = await fetch('/api/d2-shell-proxy', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ targetBaseUrl: serverUrl, endpoint, authHeader }),
+    body: JSON.stringify({ targetBaseUrl: serverUrl, endpoint, method, authHeader, body }),
     signal,
   });
   const json = await res.json();
   if (!res.ok) {
     throw new Error(json?.error || `DHIS2 App Shell proxy error (HTTP ${res.status}).`);
   }
-  return json as { ok: boolean; status: number; statusText: string; data: unknown };
+  return json as Dhis2RawResponse;
+}
+
+function validateDataStoreKey(key: string): string {
+  if (!DATASTORE_KEY_PATTERN.test(key)) {
+    throw new Error(`Invalid DHIS2 DataStore key "${key}".`);
+  }
+  return key;
+}
+
+function extractDhis2ErrorMessage(status: number, statusText: string, data: unknown): string {
+  if (data && typeof data === 'object' && 'message' in data && typeof (data as { message?: unknown }).message === 'string') {
+    return `HTTP ${status}: ${(data as { message: string }).message}`;
+  }
+  return `HTTP ${status} ${statusText}`;
 }
 
 const Dhis2EngineContext = createContext<Dhis2Engine | null>(null);
@@ -95,6 +141,7 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
   const [authState, setAuthState] = useState<RuntimeAuthState>('checking');
   const [isNativeHost, setIsNativeHost] = useState(false);
   const [nativeUser, setNativeUser] = useState('');
+  const [nativeAuthorities, setNativeAuthorities] = useState<string[]>([]);
   const [nativeVersion, setNativeVersion] = useState<string | undefined>(undefined);
   const [nativeSystemName, setNativeSystemName] = useState<string | undefined>(undefined);
   const [devShellConnection, setDevShellConnection] = useState<DevShellConnection | null>(null);
@@ -107,7 +154,7 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
 
-    fetch(`${localBaseUrl}/api/me.json?fields=id,username,displayName`, {
+    fetch(`${localBaseUrl}/api/me.json?fields=id,username,displayName,authorities`, {
       credentials: 'include',
       headers: { Accept: 'application/json' },
       signal: controller.signal,
@@ -126,6 +173,11 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
         if (active && data && typeof data.id === 'string') {
           setIsNativeHost(true);
           setNativeUser(data.displayName || data.username || 'DHIS2 User');
+          setNativeAuthorities(
+            Array.isArray(data.authorities)
+              ? data.authorities.filter((a: unknown): a is string => typeof a === 'string')
+              : []
+          );
           setAuthState('ready');
           // Optionally read system info
           fetch(`${localBaseUrl}/api/system/info.json`, {
@@ -159,11 +211,11 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
   const connectDevShell = useCallback(
     async (serverUrl: string, credentials: HmisCredentials): Promise<DevShellConnection> => {
       const authHeader = buildDhis2AuthHeader(credentials);
-      const meRes = await fetchViaDevShellProxy(
+      const meRes = await fetchViaDevShellProxy({
         serverUrl,
         authHeader,
-        '/api/me.json?fields=id,displayName,username'
-      );
+        endpoint: '/api/me.json?fields=id,displayName,username,authorities',
+      });
 
       if (!meRes.ok) {
         if (meRes.status === 401 || meRes.status === 403) {
@@ -174,17 +226,30 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
         throw new Error(`DHIS2 server returned HTTP ${meRes.status} (${meRes.statusText}).`);
       }
 
-      const meData = meRes.data as { id?: string; displayName?: string; username?: string } | null;
+      const meData = meRes.data as {
+        id?: string;
+        displayName?: string;
+        username?: string;
+        authorities?: unknown[];
+      } | null;
       if (!meData || typeof meData.id !== 'string') {
         throw new Error(
           'Connected server did not return a valid DHIS2 /api/me.json user response. Verify the server URL.'
         );
       }
 
+      const authorities = Array.isArray(meData.authorities)
+        ? meData.authorities.filter((a): a is string => typeof a === 'string')
+        : [];
+
       let dhis2Version: string | undefined;
       let systemName: string | undefined;
       try {
-        const infoRes = await fetchViaDevShellProxy(serverUrl, authHeader, '/api/system/info.json');
+        const infoRes = await fetchViaDevShellProxy({
+          serverUrl,
+          authHeader,
+          endpoint: '/api/system/info.json',
+        });
         if (infoRes.ok && infoRes.data && typeof infoRes.data === 'object') {
           const info = infoRes.data as { version?: string; systemName?: string };
           dhis2Version = info.version;
@@ -198,6 +263,7 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
         serverUrl,
         authHeader,
         connectedUser: meData.displayName || meData.username || 'DHIS2 User',
+        authorities,
         dhis2Version,
         systemName,
       };
@@ -215,48 +281,119 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
     }
   }, [isNativeHost]);
 
-  const dhis2GetJson = useCallback(
-    async (endpoint: string, signal?: AbortSignal): Promise<Record<string, unknown>> => {
+  const dhis2Request = useCallback(
+    async (
+      endpoint: string,
+      options?: { method?: Dhis2HttpMethod; body?: unknown; signal?: AbortSignal }
+    ): Promise<Dhis2RawResponse> => {
+      const method = options?.method ?? 'GET';
       if (devShellConnection) {
-        const res = await fetchViaDevShellProxy(
-          devShellConnection.serverUrl,
-          devShellConnection.authHeader,
+        return await fetchViaDevShellProxy({
+          serverUrl: devShellConnection.serverUrl,
+          authHeader: devShellConnection.authHeader,
           endpoint,
-          signal
-        );
-        if (!res.ok) {
-          const errBody = res.data as { message?: string } | null;
-          throw new Error(
-            errBody?.message
-              ? `HTTP ${res.status}: ${errBody.message}`
-              : `HTTP ${res.status} ${res.statusText}`
-          );
-        }
-        return (res.data ?? {}) as Record<string, unknown>;
+          method,
+          body: options?.body,
+          signal: options?.signal,
+        });
       }
 
+      const hasBody = method === 'POST' || method === 'PUT';
       const res = await fetch(`${localBaseUrl}${endpoint}`, {
+        method,
         credentials: 'include',
-        headers: { Accept: 'application/json' },
-        signal,
+        headers: {
+          Accept: 'application/json',
+          ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: hasBody ? JSON.stringify(options?.body ?? {}) : undefined,
+        signal: options?.signal,
       });
 
-      if (!res.ok) {
-        let serverMsg = `HTTP ${res.status} ${res.statusText}`;
-        try {
-          const errJson = await res.json();
-          if (errJson?.message) {
-            serverMsg = `HTTP ${res.status}: ${errJson.message}`;
-          }
-        } catch {
-          // keep default
-        }
-        throw new Error(serverMsg);
+      const rawText = await res.text();
+      let parsed: unknown = rawText;
+      try {
+        parsed = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        parsed = rawText;
       }
 
-      return (await res.json()) as Record<string, unknown>;
+      return {
+        ok: res.ok,
+        status: res.status,
+        statusText: res.statusText,
+        data: parsed,
+      };
     },
     [devShellConnection, localBaseUrl]
+  );
+
+  const dhis2GetJson = useCallback(
+    async (endpoint: string, signal?: AbortSignal): Promise<Record<string, unknown>> => {
+      const res = await dhis2Request(endpoint, { method: 'GET', signal });
+      if (!res.ok) {
+        throw new Error(extractDhis2ErrorMessage(res.status, res.statusText, res.data));
+      }
+      return (res.data ?? {}) as Record<string, unknown>;
+    },
+    [dhis2Request]
+  );
+
+  const dataStoreGet = useCallback(
+    async <T,>(key: string): Promise<T | null> => {
+      const safeKey = validateDataStoreKey(key);
+      const res = await dhis2Request(
+        `/api/dataStore/${TEMPLATE_DATASTORE_NAMESPACE}/${safeKey}`,
+        { method: 'GET' }
+      );
+      if (res.status === 404) {
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(extractDhis2ErrorMessage(res.status, res.statusText, res.data));
+      }
+      return res.data as T;
+    },
+    [dhis2Request]
+  );
+
+  const dataStoreSave = useCallback(
+    async <T,>(key: string, value: T): Promise<void> => {
+      const safeKey = validateDataStoreKey(key);
+      const endpoint = `/api/dataStore/${TEMPLATE_DATASTORE_NAMESPACE}/${safeKey}`;
+
+      // Try updating existing key first; if not found (404), create it with POST
+      const putRes = await dhis2Request(endpoint, { method: 'PUT', body: value });
+      if (putRes.ok) return;
+
+      if (putRes.status === 404) {
+        const postRes = await dhis2Request(endpoint, { method: 'POST', body: value });
+        if (postRes.ok) return;
+        throw new Error(extractDhis2ErrorMessage(postRes.status, postRes.statusText, postRes.data));
+      }
+
+      if (putRes.status === 401 || putRes.status === 403) {
+        throw new Error(
+          `Permission denied writing to DHIS2 DataStore (HTTP ${putRes.status}). Ensure your DHIS2 account has DataStore write authority.`
+        );
+      }
+
+      throw new Error(extractDhis2ErrorMessage(putRes.status, putRes.statusText, putRes.data));
+    },
+    [dhis2Request]
+  );
+
+  const dataStoreDelete = useCallback(
+    async (key: string): Promise<void> => {
+      const safeKey = validateDataStoreKey(key);
+      const res = await dhis2Request(
+        `/api/dataStore/${TEMPLATE_DATASTORE_NAMESPACE}/${safeKey}`,
+        { method: 'DELETE' }
+      );
+      if (res.ok || res.status === 404) return;
+      throw new Error(extractDhis2ErrorMessage(res.status, res.statusText, res.data));
+    },
+    [dhis2Request]
   );
 
   const fetchUserOrgUnits = useCallback(async () => {
@@ -359,12 +496,20 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
     [dhis2GetJson]
   );
 
+  const activeAuthorities = devShellConnection?.authorities ?? nativeAuthorities;
+  const canManageTemplates = useMemo(
+    () => hasTemplateAdminAuthority(activeAuthorities),
+    [activeAuthorities]
+  );
+
   const engine = useMemo<Dhis2Engine>(
     () => ({
       authState,
       isNativeHost,
       activeServerUrl: devShellConnection?.serverUrl || localBaseUrl,
       connectedUser: devShellConnection?.connectedUser || nativeUser,
+      authorities: activeAuthorities,
+      canManageTemplates,
       dhis2Version: devShellConnection?.dhis2Version || nativeVersion,
       systemName: devShellConnection?.systemName || nativeSystemName,
       connectDevShell,
@@ -373,6 +518,9 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
       fetchOrgUnitChildren,
       fetchProgramIndicators,
       fetchSingleProgramIndicatorValue,
+      dataStoreGet,
+      dataStoreSave,
+      dataStoreDelete,
     }),
     [
       authState,
@@ -380,6 +528,8 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
       devShellConnection,
       localBaseUrl,
       nativeUser,
+      activeAuthorities,
+      canManageTemplates,
       nativeVersion,
       nativeSystemName,
       connectDevShell,
@@ -388,6 +538,9 @@ export function Dhis2DataProvider({ children }: { children: React.ReactNode }) {
       fetchOrgUnitChildren,
       fetchProgramIndicators,
       fetchSingleProgramIndicatorValue,
+      dataStoreGet,
+      dataStoreSave,
+      dataStoreDelete,
     ]
   );
 

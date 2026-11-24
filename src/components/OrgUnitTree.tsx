@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Building2, ChevronDown, ChevronRight, Loader2, Search, X } from 'lucide-react';
+import { Building2, ChevronDown, ChevronRight, Loader2, Search, X } from 'lucide-react';
 import type { OrgUnitNode } from '../types/hmis';
 
 interface OrgUnitTreeProps {
@@ -241,16 +241,6 @@ export function OrgUnitTree({
           </ul>
         )}
       </div>
-
-      {selectedOrgUnit && !selectedOrgUnit.code && (
-        <div className="flex items-start gap-2 p-2 rounded-md border border-amber-200 bg-amber-50 text-[12px] text-amber-900">
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-          <span>
-            Selected unit has no HMIS <code className="font-mono">code</code>. Local verification
-            works, but remote HMIS submission requires an OrgUnit code.
-          </span>
-        </div>
-      )}
     </div>
   );
 }

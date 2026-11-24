@@ -17,6 +17,8 @@ interface FieldAuditPanelProps {
   fields: FieldFetchRecord[];
   selectedFieldId: string | null;
   isFetchingAll: boolean;
+  isPaused?: boolean;
+  activeFieldLabel?: string | null;
   isExpanded?: boolean;
   onToggleExpand?: () => void;
   onSelectField: (domId: string) => void;
@@ -69,6 +71,8 @@ export function FieldAuditPanel({
   fields,
   selectedFieldId,
   isFetchingAll,
+  isPaused = false,
+  activeFieldLabel = null,
   isExpanded: controlledExpanded,
   onToggleExpand,
   onSelectField,
@@ -99,7 +103,10 @@ export function FieldAuditPanel({
       else if (f.status === 'unmapped') unmapped++;
       else queued++;
     }
-    return { all: fields.length, success, error, queued, unmapped };
+    const mappedTotal = fields.length - unmapped;
+    const processed = success + error;
+    const percent = mappedTotal === 0 ? 0 : Math.round((processed / mappedTotal) * 100);
+    return { all: fields.length, success, error, queued, unmapped, mappedTotal, processed, percent };
   }, [fields]);
 
   const filteredFields = useMemo(() => {
@@ -140,29 +147,24 @@ export function FieldAuditPanel({
           type="button"
           onClick={handleToggleExpand}
           aria-expanded={expanded}
-          className="flex items-start gap-2 text-left group focus-visible:outline-2 focus-visible:outline-[#147CD7] rounded"
+          className="flex items-center gap-2 text-left group focus-visible:outline-2 focus-visible:outline-[#147CD7] rounded"
         >
-          <span className="mt-0.5 text-slate-400 group-hover:text-slate-700 transition-colors shrink-0">
+          <span className="text-slate-400 group-hover:text-slate-700 transition-colors shrink-0">
             {expanded ? (
               <ChevronDown className="w-4 h-4" />
             ) : (
               <ChevronRight className="w-4 h-4" />
             )}
           </span>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Field-by-Field Processing Audit
-              </h3>
-              <span className="text-xs text-slate-500 font-mono tabular-nums">
-                ({counts.all} fields · {counts.success} loaded
-                {counts.error > 0 ? ` · ${counts.error} failed` : ''}
-                {counts.unmapped > 0 ? ` · ${counts.unmapped} unmapped` : ''})
-              </span>
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Individual analytics request status for every <code className="font-mono">deUid-cocUid-val</code> input in this template.
-            </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">
+              Process Audit
+            </h3>
+            <span className="text-xs text-slate-500 font-mono tabular-nums">
+              ({counts.all} fields · {counts.success} loaded
+              {counts.error > 0 ? ` · ${counts.error} failed` : ''}
+              {counts.unmapped > 0 ? ` · ${counts.unmapped} unmapped` : ''})
+            </span>
           </div>
         </button>
 
@@ -184,6 +186,56 @@ export function FieldAuditPanel({
 
       {expanded && (
         <>
+          <div className="px-5 py-3 border-b border-slate-200 bg-white space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="text-slate-600 truncate">
+                {isFetchingAll ? (
+                  isPaused ? (
+                    <span className="text-amber-700 font-medium">
+                      Paused at {counts.processed} of {counts.mappedTotal} mapped fields
+                    </span>
+                  ) : (
+                    <span>
+                      Fetching one-by-one:{' '}
+                      <strong className="text-slate-900 font-medium">
+                        {activeFieldLabel || 'Preparing…'}
+                      </strong>
+                    </span>
+                  )
+                ) : (
+                  <span className="text-slate-700 font-medium">
+                    Fetch complete — {counts.success} loaded, {counts.error} failed,{' '}
+                    {counts.unmapped} unmapped
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-3 font-mono text-xs tabular-nums shrink-0">
+                <span className="text-emerald-700">{counts.success} OK</span>
+                <span className={counts.error > 0 ? 'text-red-600 font-semibold' : 'text-slate-400'}>
+                  {counts.error} Failed
+                </span>
+                <span className="text-slate-500">{counts.unmapped} Unmapped</span>
+                <span className="text-slate-900 font-semibold">
+                  {counts.processed}/{counts.mappedTotal} ({counts.percent}%)
+                </span>
+              </div>
+            </div>
+
+            <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-150 ${
+                  counts.error > 0 && !isFetchingAll
+                    ? 'bg-amber-500'
+                    : isFetchingAll
+                      ? 'bg-[#147CD7]'
+                      : 'bg-emerald-600'
+                }`}
+                style={{ width: `${counts.percent}%` }}
+              />
+            </div>
+          </div>
+
           <div className="px-5 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-md overflow-x-auto">
           {tabs.map((tab) => {

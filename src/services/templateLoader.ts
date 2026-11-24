@@ -1,59 +1,159 @@
-import type { DatasetTemplateEntry, TemplateRegistry } from '../types/hmis';
+import { sanitizeDatasetHtmlForStorage } from '../lib/htmlTemplateParser';
+import type { Dhis2Engine } from './dhis2Runtime';
+import type {
+  DatasetTemplateEntry,
+  DataStoreTemplateDocument,
+  DataStoreTemplateIndex,
+  RemoteHmisDatasetDetail,
+} from '../types/hmis';
 
-function resolveTemplateUrl(relativePath: string): string {
-  return new URL(relativePath, window.location.href).toString();
+const DATASTORE_INDEX_KEY = '_index';
+const TEMPLATE_KEY_PREFIX = 'tpl_';
+const VALID_DATASET_UID = /^[A-Za-z0-9_-]{4,64}$/;
+
+export function templateKeyForDatasetId(datasetId: string): string {
+  if (!VALID_DATASET_UID.test(datasetId)) {
+    throw new Error(`Invalid dataset UID "${datasetId}".`);
+  }
+  return `${TEMPLATE_KEY_PREFIX}${datasetId}`;
 }
 
-export async function loadLocalTemplateRegistry(): Promise<DatasetTemplateEntry[]> {
-  // In local Express dev server, prefer live directory discovery merged with registry.json
-  try {
-    const liveRes = await fetch('/api/local-templates', {
-      headers: { Accept: 'application/json' },
-      cache: 'no-cache',
-    });
-    if (liveRes.ok) {
-      const contentType = liveRes.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        const data = (await liveRes.json()) as TemplateRegistry;
-        if (Array.isArray(data?.templates) && data.templates.length > 0) {
-          return data.templates;
-        }
-      }
-    }
-  } catch {
-    // Fallback to static registry.json (used inside packaged DHIS2 App Management ZIP)
+export async function loadDataStoreTemplateIndex(engine: Dhis2Engine): Promise<{
+  index: DataStoreTemplateIndex | null;
+  templates: DatasetTemplateEntry[];
+}> {
+  const index = await engine.dataStoreGet<DataStoreTemplateIndex>(DATASTORE_INDEX_KEY);
+  if (!index || !Array.isArray(index.templates)) {
+    return { index: null, templates: [] };
   }
 
-  const res = await fetch(resolveTemplateUrl('./templates/registry.json'), {
-    headers: { Accept: 'application/json' },
-    cache: 'no-cache',
-  });
-  if (!res.ok) {
-    throw new Error(`Could not load local template registry (HTTP ${res.status}).`);
-  }
-  const data = (await res.json()) as TemplateRegistry;
-  if (!Array.isArray(data?.templates)) {
-    throw new Error('Local template registry format is invalid.');
-  }
-  return data.templates;
+  const sorted = [...index.templates].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  return { index, templates: sorted };
 }
 
-export async function loadLocalTemplateHtml(entry: DatasetTemplateEntry): Promise<string> {
-  // Guard against path traversal in registry filenames
-  const safeFile = entry.file.replace(/^\/+/, '');
-  if (safeFile.includes('..') || safeFile.includes('\\')) {
-    throw new Error('Invalid local template filename.');
+export async function loadDataStoreTemplateHtml(
+  engine: Dhis2Engine,
+  datasetId: string
+): Promise<string> {
+  const key = templateKeyForDatasetId(datasetId);
+  const doc = await engine.dataStoreGet<DataStoreTemplateDocument>(key);
+  if (!doc || typeof doc.htmlCode !== 'string' || !doc.htmlCode.trim()) {
+    throw new Error(
+      `Template markup for dataset "${datasetId}" was not found in DHIS2 DataStore. Ask an administrator to re-sync it.`
+    );
   }
-  const encodedPath = safeFile
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-  const res = await fetch(resolveTemplateUrl(`./templates/${encodedPath}`), {
-    headers: { Accept: 'text/html' },
-    cache: 'no-cache',
-  });
-  if (!res.ok) {
-    throw new Error(`Could not load HTML template "${safeFile}" (HTTP ${res.status}).`);
+  return doc.htmlCode;
+}
+
+export async function savePulledTemplateToDataStore(
+  engine: Dhis2Engine,
+  params: {
+    detail: RemoteHmisDatasetDetail;
+    sourceUrl: string;
+    existingTemplates: DatasetTemplateEntry[];
   }
-  return await res.text();
+): Promise<{
+  savedEntry: DatasetTemplateEntry;
+  nextIndex: DataStoreTemplateIndex;
+}> {
+  const { detail, sourceUrl, existingTemplates } = params;
+  const rawHtml = detail.dataEntryForm?.htmlCode || '';
+  if (!rawHtml.trim()) {
+    throw new Error(`Dataset "${detail.name}" does not have custom HTML form content.`);
+  }
+
+  const { sanitizedHtml, fieldCount } = sanitizeDatasetHtmlForStorage(rawHtml);
+  const now = new Date().toISOString();
+  const actor = engine.connectedUser || 'DHIS2 Admin';
+
+  const existing = existingTemplates.find((t) => t.id === detail.id);
+  const displayName = existing ? existing.name : detail.name;
+  const order = existing ? existing.order : existingTemplates.length;
+  const code = detail.code || existing?.code || detail.id;
+
+  const doc: DataStoreTemplateDocument = {
+    id: detail.id,
+    code,
+    name: displayName,
+    htmlCode: sanitizedHtml,
+    fieldCount,
+    sourceUrl,
+    syncedAt: now,
+    syncedBy: actor,
+  };
+
+  await engine.dataStoreSave(templateKeyForDatasetId(detail.id), doc);
+
+  const savedEntry: DatasetTemplateEntry = {
+    id: detail.id,
+    code,
+    name: displayName,
+    order,
+    fieldCount,
+    sourceUrl,
+    syncedAt: now,
+    syncedBy: actor,
+  };
+
+  const nextTemplates = existing
+    ? existingTemplates.map((t) => (t.id === detail.id ? savedEntry : t))
+    : [...existingTemplates, savedEntry];
+
+  const normalizedTemplates = nextTemplates
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .map((t, idx) => ({ ...t, order: idx }));
+
+  const nextIndex: DataStoreTemplateIndex = {
+    version: '2.0',
+    lastSourceUrl: sourceUrl,
+    updatedAt: now,
+    updatedBy: actor,
+    templates: normalizedTemplates,
+  };
+
+  await engine.dataStoreSave(DATASTORE_INDEX_KEY, nextIndex);
+  return { savedEntry, nextIndex };
+}
+
+export async function saveTemplateIndexMetadata(
+  engine: Dhis2Engine,
+  templates: DatasetTemplateEntry[],
+  lastSourceUrl?: string
+): Promise<DataStoreTemplateIndex> {
+  const now = new Date().toISOString();
+  const actor = engine.connectedUser || 'DHIS2 Admin';
+
+  const normalizedTemplates = templates.map((t, idx) => ({
+    ...t,
+    order: idx,
+  }));
+
+  const nextIndex: DataStoreTemplateIndex = {
+    version: '2.0',
+    lastSourceUrl,
+    updatedAt: now,
+    updatedBy: actor,
+    templates: normalizedTemplates,
+  };
+
+  await engine.dataStoreSave(DATASTORE_INDEX_KEY, nextIndex);
+  return nextIndex;
+}
+
+export async function deleteTemplateFromDataStore(
+  engine: Dhis2Engine,
+  params: {
+    datasetId: string;
+    existingTemplates: DatasetTemplateEntry[];
+    lastSourceUrl?: string;
+  }
+): Promise<DataStoreTemplateIndex> {
+  const { datasetId, existingTemplates, lastSourceUrl } = params;
+  await engine.dataStoreDelete(templateKeyForDatasetId(datasetId));
+
+  const remaining = existingTemplates
+    .filter((t) => t.id !== datasetId)
+    .map((t, idx) => ({ ...t, order: idx }));
+
+  return await saveTemplateIndexMetadata(engine, remaining, lastSourceUrl);
 }

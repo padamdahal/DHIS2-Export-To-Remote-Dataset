@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Download,
   FileCode2,
+  Loader2,
   Lock,
   Pause,
   Play,
@@ -20,8 +21,9 @@ import { Dhis2AppShell } from './components/Dhis2AppShell';
 import { FieldAuditPanel } from './components/FieldAuditPanel';
 import { HtmlFormViewport } from './components/HtmlFormViewport';
 import { OrgUnitTree } from './components/OrgUnitTree';
-import { QuickUserGuide } from './components/QuickUserGuide';
+import { SelectionSummaryPanel } from './components/SelectionSummaryPanel';
 import { SubmitHmisModal } from './components/SubmitHmisModal';
+import { TemplateManager } from './components/TemplateManager';
 import {
   BS_MIN_YEAR,
   getBsPeriodOptionsForYear,
@@ -29,9 +31,13 @@ import {
 } from './lib/bsCalendar';
 import { sanitizeAndParseDatasetHtml } from './lib/htmlTemplateParser';
 import { Dhis2DataProvider, useDhis2Engine } from './services/dhis2Runtime';
-import { loadLocalTemplateHtml, loadLocalTemplateRegistry } from './services/templateLoader';
+import {
+  loadDataStoreTemplateHtml,
+  loadDataStoreTemplateIndex,
+} from './services/templateLoader';
 import type {
   DatasetTemplateEntry,
+  DataStoreTemplateIndex,
   DataValueItem,
   FieldFetchRecord,
   OrgUnitNode,
@@ -39,7 +45,7 @@ import type {
   SubmissionResult,
 } from './types/hmis';
 
-type WorkspaceTab = 'form' | 'guide';
+type WorkspaceTab = 'form' | 'templates';
 
 function updateNodeChildren(
   nodes: OrgUnitNode[],
@@ -74,12 +80,14 @@ function HmisReportingWorkspace() {
   const engine = useDhis2Engine();
 
   // Navigation tab & collapsible audit panel state
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('guide');
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('form');
   const [auditExpanded, setAuditExpanded] = useState(false);
   const auditSectionRef = useRef<HTMLDivElement | null>(null);
 
-  // Local plain HTML templates registry
+  // DHIS2 DataStore dataset templates catalog
+  const [templateIndexMeta, setTemplateIndexMeta] = useState<DataStoreTemplateIndex | null>(null);
   const [templates, setTemplates] = useState<DatasetTemplateEntry[]>([]);
+  const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>('');
   const [templateRegistryError, setTemplateRegistryError] = useState<string | null>(null);
 
@@ -141,21 +149,53 @@ function HmisReportingWorkspace() {
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
   const [latestSubmission, setLatestSubmission] = useState<SubmissionResult | null>(null);
 
-  // Load local plain-HTML templates registry on startup (NO target login required)
-  useEffect(() => {
-    loadLocalTemplateRegistry()
-      .then((list) => {
-        setTemplates(list);
-        if (list.length > 0) {
-          setSelectedDatasetId((prev) => prev || list[0].id);
-        }
-      })
-      .catch((err) => {
-        setTemplateRegistryError(
-          err instanceof Error ? err.message : 'Unable to load local templates registry.'
-        );
+  // Load report templates catalog from local DHIS2 DataStore (no target HMIS login required)
+  const loadTemplatesFromDataStore = useCallback(async () => {
+    setLoadingTemplates(true);
+    setTemplateRegistryError(null);
+    try {
+      const { index, templates: list } = await loadDataStoreTemplateIndex(engine);
+      setTemplateIndexMeta(index);
+      setTemplates(list);
+      setSelectedDatasetId((prev) => {
+        if (prev && list.some((item) => item.id === prev)) return prev;
+        return list[0]?.id ?? '';
       });
+    } catch (err) {
+      setTemplateRegistryError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load report templates from DHIS2 DataStore.'
+      );
+    } finally {
+      setLoadingTemplates(false);
+    }
+  }, [engine]);
+
+  useEffect(() => {
+    void loadTemplatesFromDataStore();
+  }, [loadTemplatesFromDataStore]);
+
+  const handleTemplatesChanged = useCallback((nextIndex: DataStoreTemplateIndex) => {
+    setTemplateIndexMeta(nextIndex);
+    setTemplates(nextIndex.templates);
+    setTemplateRegistryError(null);
+    setSelectedDatasetId((prev) => {
+      if (prev && nextIndex.templates.some((item) => item.id === prev)) return prev;
+      return nextIndex.templates[0]?.id ?? '';
+    });
+    setLoadedContext((prev) => {
+      if (!prev) return prev;
+      const updated = nextIndex.templates.find((t) => t.id === prev.dataset.id);
+      return updated ? { ...prev, dataset: updated } : prev;
+    });
   }, []);
+
+  useEffect(() => {
+    if (!engine.canManageTemplates && activeTab === 'templates') {
+      setActiveTab('form');
+    }
+  }, [engine.canManageTemplates, activeTab]);
 
   // Load local DHIS2 OrgUnits & Program Indicators whenever runtime mode changes
   const bootstrapLocalDhis2Metadata = useCallback(async () => {
@@ -338,7 +378,7 @@ function HmisReportingWorkspace() {
     [engine]
   );
 
-  // Load selected local HTML dataset template and begin one-by-one field fetching
+  // Load selected HTML dataset template from DHIS2 DataStore and begin one-by-one field fetching
   const handleLoadAndVerify = useCallback(async () => {
     if (!selectedDataset || !selectedOrgUnit || !selectedPeriod) return;
 
@@ -349,7 +389,7 @@ function HmisReportingWorkspace() {
     setAuditExpanded(false);
 
     try {
-      const rawHtml = await loadLocalTemplateHtml(selectedDataset);
+      const rawHtml = await loadDataStoreTemplateHtml(engine, selectedDataset.id);
       const parsed = sanitizeAndParseDatasetHtml(rawHtml, programIndicators);
 
       setSanitizedHtml(parsed.sanitizedHtml);
@@ -372,10 +412,10 @@ function HmisReportingWorkspace() {
       }
     } catch (err) {
       setLoadTemplateError(
-        err instanceof Error ? err.message : 'Failed to load local HTML dataset template.'
+        err instanceof Error ? err.message : 'Failed to load dataset template from DHIS2 DataStore.'
       );
     }
-  }, [selectedDataset, selectedOrgUnit, selectedPeriod, programIndicators, runFieldQueue]);
+  }, [engine, selectedDataset, selectedOrgUnit, selectedPeriod, programIndicators, runFieldQueue]);
 
   // Retry a single field directly without disturbing other loaded values
   const handleRetrySingleField = useCallback(
@@ -488,10 +528,9 @@ function HmisReportingWorkspace() {
       }));
   }, [fields]);
 
-  const activePeriodIsCurrent = loadedContext?.period?.isCurrent ?? selectedPeriod?.isCurrent ?? true;
   const canOpenSubmitModal =
     Boolean(loadedContext && loadedContext.period) &&
-    !activePeriodIsCurrent &&
+    !loadedContext?.period?.isCurrent &&
     !isFetchingQueue &&
     Boolean(loadedContext?.orgUnit.code);
 
@@ -508,89 +547,76 @@ function HmisReportingWorkspace() {
   }, [loadedContext, isFetchingQueue]);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
-      {/* 3-Zone DHIS2-Style Top Bar Contract */}
-      <header className="h-14 bg-[#2C6693] text-white border-b border-[#215075] px-6 flex items-center justify-between gap-8 sticky top-0 z-30">
-        {/* Zone 1: Single-line Brand Wordmark */}
-        <button
-          type="button"
-          onClick={() => setActiveTab(loadedContext ? 'form' : 'guide')}
-          className="text-base font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-white rounded"
+    <div className="flex-1 flex flex-col bg-[#F8FAFC] text-slate-900 min-h-0">
+      {/* Main Split Workspace: Sticky Configuration Sidebar + Dataset Verification Canvas */}
+      <div className="flex-1 flex flex-col md:flex-row min-h-0 items-start">
+        {/* Left Configuration Sidebar (Sticky on desktop/tablet) */}
+        <aside
+          className={`w-full md:w-[296px] lg:w-[312px] md:shrink-0 bg-white border-b md:border-b-0 md:border-r border-slate-200 p-5 space-y-5 md:sticky md:overflow-y-auto ${
+            engine.isNativeHost
+              ? 'md:top-0 md:h-screen'
+              : 'md:top-9 md:h-[calc(100vh-2.25rem)]'
+          }`}
         >
-          HMIS Reporting
-        </button>
-
-        {/* Zone 2: Concise single-line navigation links */}
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-white/80">
-          <button
-            type="button"
-            onClick={() => setActiveTab('form')}
-            disabled={!loadedContext}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${
-              activeTab === 'form'
-                ? 'border-white text-white'
-                : 'border-transparent hover:text-white'
-            }`}
-          >
-            Dataset Form
-          </button>
-          <button
-            type="button"
-            onClick={handleInspectAudit}
-            disabled={!loadedContext}
-            className="py-1 border-b-2 border-transparent hover:text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 tabular-nums"
-          >
-            Field Audit{loadedContext && stats.failed > 0 ? ` (${stats.failed} failed)` : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('guide')}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'guide'
-                ? 'border-white text-white'
-                : 'border-transparent hover:text-white'
-            }`}
-          >
-            User Guide
-          </button>
-        </nav>
-
-        {/* Zone 3: Single Primary Action */}
-        <div className="flex items-center shrink-0">
-          <button
-            type="button"
-            disabled={!canOpenSubmitModal}
-            title={submitDisabledReason || 'Submit verified dataset JSON to target HMIS'}
-            onClick={() => setSubmitModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-md bg-white text-[#0D5FA8] hover:bg-blue-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
-          >
-            {activePeriodIsCurrent ? (
-              <Lock className="w-3.5 h-3.5" />
-            ) : (
-              <Send className="w-3.5 h-3.5" />
-            )}
-            Submit to HMIS
-          </button>
-        </div>
-      </header>
-
-      {/* Main Split Workspace: Configuration Sidebar + Dataset Verification Canvas */}
-      <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-        {/* Left Configuration Sidebar (308px on desktop) */}
-        <aside className="w-full lg:w-[308px] lg:shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 p-5 space-y-5 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:overflow-y-auto">
           {/* 1. Dataset Selector */}
           <div className="space-y-2">
-            <label
-              htmlFor="dataset-template-select"
-              className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
-            >
-              <FileCode2 className="w-3.5 h-3.5 text-slate-400" />
-              Datasets
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="dataset-template-select"
+                className="text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5"
+              >
+                <FileCode2 className="w-3.5 h-3.5 text-slate-400" />
+                Datasets
+              </label>
+              {engine.canManageTemplates && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveTab((prev) => (prev === 'templates' ? 'form' : 'templates'))
+                  }
+                  className={`text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    activeTab === 'templates'
+                      ? 'text-slate-700 hover:text-slate-900'
+                      : 'text-[#0D5FA8] hover:underline'
+                  }`}
+                >
+                  {activeTab === 'templates' ? '← Back to Form' : 'Manage Templates'}
+                </button>
+              )}
+            </div>
 
-            {templateRegistryError ? (
-              <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md">
-                {templateRegistryError}
+            {loadingTemplates ? (
+              <div className="h-9 px-3 flex items-center gap-2 text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-md">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400 shrink-0" />
+                <span>Loading templates…</span>
+              </div>
+            ) : templateRegistryError ? (
+              <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-md space-y-1.5">
+                <p>{templateRegistryError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadTemplatesFromDataStore()}
+                  className="font-semibold text-red-800 hover:underline"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : templates.length === 0 ? (
+              <div className="p-3 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-md space-y-2">
+                <p>
+                  {engine.canManageTemplates
+                    ? 'No report templates synced yet.'
+                    : 'No report templates configured yet. Contact your DHIS2 administrator.'}
+                </p>
+                {engine.canManageTemplates && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('templates')}
+                    className="inline-flex items-center justify-center px-2.5 py-1.5 text-xs font-semibold text-white bg-[#147CD7] hover:bg-[#0D5FA8] rounded-md transition-colors whitespace-nowrap"
+                  >
+                    Manage Templates
+                  </button>
+                )}
               </div>
             ) : (
               <select
@@ -665,7 +691,7 @@ function HmisReportingWorkspace() {
                 {periodOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
-                    {opt.isCurrent ? ' (Current — Verify Only)' : ''}
+                    {opt.isCurrent ? ' (Current)' : ''}
                   </option>
                 ))}
               </select>
@@ -724,7 +750,7 @@ function HmisReportingWorkspace() {
         </aside>
 
         {/* Main Right Dataset Verification Canvas */}
-        <main className="flex-1 min-w-0 p-5 lg:p-6 space-y-5">
+        <main className="flex-1 w-full min-w-0 p-5 lg:p-6 space-y-5">
           {loadTemplateError && (
             <div className="flex items-start gap-2.5 p-4 rounded-lg border border-red-200 bg-red-50 text-sm text-red-800">
               <XCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
@@ -732,16 +758,31 @@ function HmisReportingWorkspace() {
             </div>
           )}
 
-          {!loadedContext || activeTab === 'guide' ? (
-            <QuickUserGuide
+          {activeTab === 'templates' && engine.canManageTemplates ? (
+            <TemplateManager
+              templates={templates}
+              lastSourceUrl={templateIndexMeta?.lastSourceUrl}
+              updatedAt={templateIndexMeta?.updatedAt}
+              updatedBy={templateIndexMeta?.updatedBy}
+              loading={loadingTemplates}
+              error={templateRegistryError}
+              onTemplatesChanged={handleTemplatesChanged}
+              onReloadIndex={loadTemplatesFromDataStore}
+              onBack={() => setActiveTab('form')}
+            />
+          ) : !loadedContext ? (
+            <SelectionSummaryPanel
               selectedDataset={selectedDataset}
               selectedOrgUnit={selectedOrgUnit}
               selectedPeriod={selectedPeriod}
               canLoad={Boolean(selectedDataset && selectedOrgUnit && selectedPeriod)}
+              canManageTemplates={engine.canManageTemplates}
+              hasTemplates={templates.length > 0}
               onQuickLoad={handleLoadAndVerify}
+              onOpenTemplateManager={() => setActiveTab('templates')}
             />
           ) : (
-            <>
+            <div className="space-y-5">
               {/* Active Dataset Context & Non-Blocking Progress Bar */}
               <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
@@ -761,6 +802,54 @@ function HmisReportingWorkspace() {
                       <span className="font-medium text-slate-900">
                         {loadedContext.period?.label}
                       </span>
+                      <button
+                        type="button"
+                        onClick={handleInspectAudit}
+                        title={
+                          isFetchingQueue
+                            ? activeFieldLabel
+                              ? `Fetching: ${activeFieldLabel}`
+                              : 'Fetching indicator values…'
+                            : 'Open Process Audit details'
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                          isFetchingQueue
+                            ? isPaused
+                              ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                              : 'bg-blue-50 border-blue-200 text-[#0D5FA8] hover:bg-blue-100'
+                            : stats.failed > 0
+                              ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                              : 'bg-emerald-50 border-emerald-200 text-emerald-700 hover:bg-emerald-100'
+                        }`}
+                      >
+                        {isFetchingQueue ? (
+                          isPaused ? (
+                            <>
+                              <Pause className="w-3 h-3 shrink-0" />
+                              <span>
+                                Paused {stats.processed}/{stats.mappedTotal} ({stats.percent}%)
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                              <span>
+                                Loading {stats.processed}/{stats.mappedTotal} ({stats.percent}%)
+                              </span>
+                            </>
+                          )
+                        ) : stats.failed > 0 ? (
+                          <>
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                            <span>Completed · {stats.failed} failed</span>
+                          </>
+                        ) : (
+                          <>
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            <span>Completed</span>
+                          </>
+                        )}
+                      </button>
                     </div>
                   </div>
 
@@ -829,69 +918,8 @@ function HmisReportingWorkspace() {
                   </div>
                 </div>
 
-                {/* Granular Field-by-Field Progress Meter */}
-                <div className="space-y-2 pt-1">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="text-slate-600 truncate">
-                      {isFetchingQueue ? (
-                        isPaused ? (
-                          <span className="text-amber-700 font-medium">
-                            Paused at {stats.processed} of {stats.mappedTotal} mapped fields
-                          </span>
-                        ) : (
-                          <span>
-                            Fetching one-by-one:{' '}
-                            <strong className="text-slate-900 font-medium">
-                              {activeFieldLabel || 'Preparing…'}
-                            </strong>
-                          </span>
-                        )
-                      ) : (
-                        <span className="text-slate-700 font-medium">
-                          Fetch complete — {stats.loaded} loaded, {stats.failed} failed,{' '}
-                          {stats.unmapped} unmapped
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-3 font-mono text-xs tabular-nums shrink-0">
-                      <span className="text-emerald-700">{stats.loaded} OK</span>
-                      <span className={stats.failed > 0 ? 'text-red-600 font-semibold' : 'text-slate-400'}>
-                        {stats.failed} Failed
-                      </span>
-                      <span className="text-slate-500">{stats.unmapped} Unmapped</span>
-                      <span className="text-slate-900 font-semibold">
-                        {stats.processed}/{stats.mappedTotal} ({stats.percent}%)
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full transition-all duration-150 ${
-                        stats.failed > 0 && !isFetchingQueue
-                          ? 'bg-amber-500'
-                          : isFetchingQueue
-                            ? 'bg-[#147CD7]'
-                            : 'bg-emerald-600'
-                      }`}
-                      style={{ width: `${stats.percent}%` }}
-                    />
-                  </div>
-                </div>
-
-                {/* Contextual Period Lock or Non-Blocking Failure Warning */}
-                {loadedContext.period?.isCurrent ? (
-                  <div className="flex items-start gap-2.5 p-3 rounded-md border border-amber-200 bg-amber-50 text-xs text-amber-900">
-                    <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>Current BS Month ({loadedContext.period.label}) selected:</strong> You
-                      can check and verify live in-progress capture counts here. To submit monthly
-                      aggregate data to the target HMIS, select a completed past month in the
-                      Reporting Period dropdown.
-                    </span>
-                  </div>
-                ) : stats.failed > 0 && !isFetchingQueue ? (
+                {/* Non-Blocking Failure Warning */}
+                {stats.failed > 0 && !isFetchingQueue && (
                   <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-md border border-red-200 bg-red-50 text-xs text-red-900">
                     <div className="flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
@@ -911,7 +939,7 @@ function HmisReportingWorkspace() {
                       Inspect failed fields
                     </button>
                   </div>
-                ) : null}
+                )}
               </div>
 
               {/* Persistent Post-Submission Result Summary */}
@@ -985,6 +1013,8 @@ function HmisReportingWorkspace() {
                     fields={fields}
                     selectedFieldId={selectedFieldId}
                     isFetchingAll={isFetchingQueue}
+                    isPaused={isPaused}
+                    activeFieldLabel={activeFieldLabel}
                     isExpanded={auditExpanded}
                     onToggleExpand={() => setAuditExpanded((prev) => !prev)}
                     onSelectField={setSelectedFieldId}
@@ -993,7 +1023,7 @@ function HmisReportingWorkspace() {
                   />
                 </div>
               </div>
-            </>
+            </div>
           )}
         </main>
       </div>
