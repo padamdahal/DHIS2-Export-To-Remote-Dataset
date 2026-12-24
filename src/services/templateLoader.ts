@@ -8,9 +8,9 @@ import type {
   RemoteHmisDatasetDetail,
 } from '../types/hmis';
 
-const DATASTORE_INDEX_KEY = '_index';
-const TEMPLATE_KEY_PREFIX = 'tpl_';
-const VALID_DATASET_UID = /^[A-Za-z0-9_-]{4,64}$/;
+const DATASTORE_INDEX_KEY = 'index';
+const TEMPLATE_KEY_PREFIX = 'tpl';
+const VALID_DATASET_UID = /^[A-Za-z0-9]{4,64}$/;
 
 export function templateKeyForDatasetId(datasetId: string): string {
   if (!VALID_DATASET_UID.test(datasetId)) {

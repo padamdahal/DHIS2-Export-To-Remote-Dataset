@@ -2,8 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { buildDhis2AuthHeader } from './hmisTargetClient';
 import type { HmisCredentials, OrgUnitNode, ProgramIndicator } from '../types/hmis';
 
-export const TEMPLATE_DATASTORE_NAMESPACE = 'hmis-reporting-templates';
-const DATASTORE_KEY_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
+export const TEMPLATE_DATASTORE_NAMESPACE = 'hmisReportingTemplates';
+const DATASTORE_KEY_PATTERN = /^[A-Za-z0-9]{1,80}$/;
 
 const TEMPLATE_ADMIN_AUTHORITIES = new Set([
   'ALL',

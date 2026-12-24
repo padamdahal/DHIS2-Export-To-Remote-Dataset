@@ -17,11 +17,11 @@ const ALLOWED_SHELL_GET_ENDPOINTS: RegExp[] = [
   /^\/api\/organisationUnits\/[A-Za-z0-9_-]+\.json(\?.*)?$/,
   /^\/api\/programIndicators(\.json)?(\?.*)?$/,
   /^\/api\/analytics\.json(\?.*)?$/,
-  /^\/api\/dataStore\/hmis-reporting-templates(\/[A-Za-z0-9_-]+)?(\?.*)?$/,
+  /^\/api\/dataStore\/hmisReportingTemplates(\/[A-Za-z0-9]+)?(\?.*)?$/,
 ];
 
 const ALLOWED_SHELL_DATASTORE_WRITE_PATTERN =
-  /^\/api\/dataStore\/hmis-reporting-templates\/[A-Za-z0-9_-]+$/;
+  /^\/api\/dataStore\/hmisReportingTemplates\/[A-Za-z0-9]+$/;
 
 function isPrivateOrReservedIp(ip: string): boolean {
   const family = net.isIP(ip);
@@ -134,9 +134,9 @@ function validateShellRequest(
     return { method, cleanEndpoint: endpoint };
   }
 
-  // Only allow DataStore writes inside the dedicated hmis-reporting-templates namespace
+  // Only allow DataStore writes inside the dedicated hmisReportingTemplates namespace
   if (!ALLOWED_SHELL_DATASTORE_WRITE_PATTERN.test(endpoint)) {
-    throw new Error('Write operations are only permitted on the hmis-reporting-templates DataStore namespace.');
+    throw new Error('Write operations are only permitted on the hmisReportingTemplates DataStore namespace.');
   }
   return { method, cleanEndpoint: endpoint };
 }
